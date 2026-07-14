@@ -1,0 +1,147 @@
+import type { FlowErrorCode, FlowStep } from "../features/check-in/flowTypes";
+
+export type Locale = "zh-Hant" | "en" | "ja";
+
+export type HelpTopic = {
+  id: string;
+  label: string;
+  /** Solution shown in the popup (ignored when callStaff is true). */
+  solution: string;
+  /** When true, show staff-notified modal that auto-closes. */
+  callStaff?: boolean;
+};
+
+export type Messages = {
+  localeName: string;
+  common: {
+    backHome: string;
+    systemStatus: string;
+    checkInFlow: string;
+    aiAssistant: string;
+    aiAssistantUnavailable: string;
+    offline: string;
+    offlineHint: string;
+    machineId: string;
+    close: string;
+  };
+  welcome: {
+    title: string;
+    subtitle: string;
+    start: string;
+    language: string;
+    help: string;
+    accessibility: string;
+  };
+  steps: Record<FlowStep, string>;
+  scan: {
+    eyebrow: string;
+    title: string;
+    description: string;
+    waiting: string;
+    waitingHint: string;
+    scanning: string;
+    scanningHint: string;
+    failed: string;
+    scan: string;
+    scanningAction: string;
+    retry: string;
+    cancel: string;
+  };
+  review: {
+    eyebrow: string;
+    title: string;
+    description: string;
+    missing: string;
+    confirm: string;
+    rescan: string;
+    fields: {
+      fullName: string;
+      documentType: string;
+      documentNumber: string;
+      nationality: string;
+      birthDate: string;
+      expiresAt: string;
+    };
+    documentTypes: {
+      passport: string;
+      idCard: string;
+    };
+  };
+  confirm: {
+    eyebrow: string;
+    title: string;
+    description: string;
+    missing: string;
+    summaryLabel: string;
+    channel: (channelCode: string) => string;
+    channelHint: string;
+    timeSynced: string;
+    submit: string;
+    submitting: string;
+    submittingHint: string;
+    retry: string;
+    failed: string;
+    rescan: string;
+  };
+  complete: {
+    eyebrow: string;
+    title: string;
+    codePrefix: string;
+    countdown: (seconds: number) => string;
+    backHome: string;
+    panelLabel: string;
+  };
+  language: {
+    eyebrow: string;
+    title: string;
+    description: string;
+  };
+  help: {
+    eyebrow: string;
+    title: string;
+    description: string;
+    topics: HelpTopic[];
+    solutionEyebrow: string;
+    close: string;
+    staffNotifiedTitle: string;
+    staffNotifiedBody: string;
+    staffNotifiedHint: string;
+  };
+  accessibility: {
+    eyebrow: string;
+    title: string;
+    description: string;
+    highContrast: string;
+    largeText: string;
+    voiceHints: string;
+    enabled: string;
+    disabled: string;
+  };
+  assistant: {
+    title: string;
+    description: string;
+    speakHelp: string;
+    listen: string;
+    listening: string;
+    thinking: string;
+    unsupported: string;
+    heard: (text: string) => string;
+    unknownCommand: string;
+    noSpeech: string;
+    micDenied: string;
+    networkError: string;
+    replyLabel: string;
+    modelOnline: (model: string) => string;
+    modelOffline: (model: string) => string;
+    modelLocal: string;
+    commands: {
+      start: string;
+      home: string;
+      language: string;
+      help: string;
+      scan: string;
+    };
+  };
+  errors: Record<FlowErrorCode, string>;
+  locales: Record<Locale, string>;
+};

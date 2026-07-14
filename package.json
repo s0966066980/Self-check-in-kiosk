@@ -1,0 +1,51 @@
+{
+  "name": "self-check-in-kiosk",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "workspaces": [
+    "server",
+    "admin"
+  ],
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "dev:kiosk": "vite --host 0.0.0.0",
+    "dev:admin": "npm run dev -w @kiosk/admin",
+    "dev:server": "npm run dev -w @kiosk/server",
+    "dev:all": "npm run dev:server & npm run dev:kiosk & npm run dev:admin & wait",
+    "build": "tsc -b && vite build",
+    "build:admin": "npm run build -w @kiosk/admin",
+    "build:server": "npm run build -w @kiosk/server",
+    "build:all": "npm run build && npm run build:admin && npm run build:server",
+    "preview": "vite preview --host 0.0.0.0",
+    "lint": "oxlint src e2e *.config.ts",
+    "test": "vitest run",
+    "test:server": "npm run test -w @kiosk/server",
+    "test:coverage": "vitest run --coverage",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@testing-library/user-event": "^14.5.2",
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "@vitest/coverage-v8": "^2.1.8",
+    "jsdom": "^25.0.1",
+    "oxlint": "^0.15.9",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}
