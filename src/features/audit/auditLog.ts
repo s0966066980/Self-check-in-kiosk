@@ -7,6 +7,7 @@ export type AuditEventType =
   | "SCAN_STARTED"
   | "SCAN_SUCCEEDED"
   | "SCAN_FAILED"
+  | "IDENTITY_EDITED"
   | "IDENTITY_CONFIRMED"
   | "SUBMIT_STARTED"
   | "CHECK_IN_COMPLETED"

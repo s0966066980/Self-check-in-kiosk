@@ -13,6 +13,7 @@ function renderScan(
         errorMessage={null}
         isOnline
         onCancel={vi.fn()}
+        onDetectFrame={vi.fn().mockResolvedValue({ status: "retry", message: "請對準證件" })}
         onScan={vi.fn()}
         scanStatus="idle"
         {...props}
@@ -22,22 +23,16 @@ function renderScan(
 }
 
 describe("ScanDocumentPage", () => {
-  it("requires an image and shows the matching placement dialog after one second", () => {
+  it("moves image upload into the placement dialog shown after starting", () => {
     vi.useFakeTimers();
     const onScan = vi.fn();
-    renderScan({ onScan });
+    const { container } = renderScan({ onScan });
 
     const startButton = screen.getByRole("button", { name: "開始掃描" });
-    expect(startButton).toBeDisabled();
+    expect(startButton).toBeEnabled();
+    expect(screen.queryByText("上傳證件圖片")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("radio", { name: "護照" }));
-    fireEvent.change(screen.getByLabelText(/上傳證件圖片/), {
-      target: {
-        files: [new File(["passport"], "passport.png", { type: "image/png" })],
-      },
-    });
-    expect(startButton).toBeEnabled();
-
     fireEvent.click(startButton);
     expect(screen.getByText("正在準備掃描")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -50,9 +45,135 @@ describe("ScanDocumentPage", () => {
       within(dialog).getByText("護照打開至資料頁・書脊置中・頁面保持平整"),
     ).toBeInTheDocument();
     expect(within(dialog).getAllByText("PERSONAL DATA PAGE")).toHaveLength(2);
+    expect(within(dialog).getByRole("button", { name: /上傳證件圖片/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /使用鏡頭掃描/ })).toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: /已正確放置/ }));
-    expect(onScan).toHaveBeenCalledWith("護照");
+    const passportFile = new File(["passport"], "passport.png", { type: "image/png" });
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    fireEvent.change(fileInput!, { target: { files: [passportFile] } });
+    expect(onScan).toHaveBeenCalledWith({
+      documentType: "passport",
+      captureSide: "bio_page",
+      image: passportFile,
+    });
+    vi.useRealTimers();
+  });
+
+  it("opens the live camera, captures an image, and stops the stream", async () => {
+    vi.useFakeTimers();
+    const onScan = vi.fn();
+    const stop = vi.fn();
+    const getUserMedia = vi.fn().mockResolvedValue({
+      getTracks: () => [{ stop }],
+    });
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
+      callback(new Blob(["camera-image"], { type: "image/jpeg" }));
+    });
+
+    renderScan({ onScan });
+    fireEvent.click(screen.getByRole("button", { name: "開始掃描" }));
+    act(() => vi.advanceTimersByTime(1_000));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /使用鏡頭掃描/ }));
+      await Promise.resolve();
+    });
+
+    expect(getUserMedia).toHaveBeenCalledWith(expect.objectContaining({
+      audio: false,
+      video: expect.objectContaining({ facingMode: { ideal: "environment" } }),
+    }));
+    const video = screen.getByLabelText("即時證件掃描鏡頭");
+    Object.defineProperties(video, {
+      videoHeight: { configurable: true, value: 1080 },
+      videoWidth: { configurable: true, value: 1920 },
+    });
+    expect(screen.getByRole("button", { name: /拍攝並掃描/ })).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /拍攝並掃描/ }));
+      await Promise.resolve();
+    });
+
+    expect(onScan).toHaveBeenCalledWith(expect.objectContaining({
+      captureSide: "front",
+      documentType: "national_id",
+      image: expect.any(File),
+    }));
+    expect(stop).toHaveBeenCalledOnce();
+    vi.useRealTimers();
+  });
+
+  it("automatically analyzes live frames and finishes when details are detected", async () => {
+    vi.useFakeTimers();
+    const onDetectFrame = vi.fn().mockResolvedValue({ status: "detected" });
+    Object.defineProperty(window, "isSecureContext", { configurable: true, value: true });
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] }) },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
+      callback(new Blob(["live-frame"], { type: "image/jpeg" }));
+    });
+
+    renderScan({ onDetectFrame });
+    fireEvent.click(screen.getByRole("button", { name: "開始掃描" }));
+    act(() => vi.advanceTimersByTime(1_000));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /使用鏡頭掃描/ }));
+      await Promise.resolve();
+    });
+    const video = screen.getByLabelText("即時證件掃描鏡頭");
+    Object.defineProperties(video, {
+      videoHeight: { configurable: true, value: 1080 },
+      videoWidth: { configurable: true, value: 1920 },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(700);
+    });
+
+    expect(onDetectFrame).toHaveBeenCalledWith(expect.objectContaining({
+      captureSide: "front",
+      documentType: "national_id",
+      image: expect.any(File),
+    }));
+    expect(screen.getByText("資料偵測完成")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it("explains that live camera access requires HTTPS on a non-secure origin", async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(window, "isSecureContext", {
+      configurable: true,
+      value: false,
+    });
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: undefined,
+    });
+
+    renderScan();
+    fireEvent.click(screen.getByRole("button", { name: "開始掃描" }));
+    act(() => vi.advanceTimersByTime(1_000));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /使用鏡頭掃描/ }));
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "即時鏡頭需要使用 HTTPS 或 localhost 開啟",
+    );
     vi.useRealTimers();
   });
 
@@ -68,6 +189,7 @@ describe("ScanDocumentPage", () => {
           errorMessage={null}
           isOnline={false}
           onCancel={vi.fn()}
+          onDetectFrame={vi.fn().mockResolvedValue({ status: "retry", message: "請對準證件" })}
           onScan={vi.fn()}
           scanStatus="idle"
         />
@@ -86,6 +208,6 @@ describe("ScanDocumentPage", () => {
 
     expect(screen.getByText("掃描失敗")).toBeInTheDocument();
     expect(screen.getByText("無法讀取證件")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "重新掃描" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "重新掃描" })).toBeEnabled();
   });
 });

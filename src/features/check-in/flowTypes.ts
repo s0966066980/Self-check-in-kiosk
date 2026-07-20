@@ -12,18 +12,49 @@ export type KioskPage =
 
 export type FlowStep = "welcome" | "scan" | "review" | "complete";
 
+export type DocumentType = "passport" | "national_id";
+
+export type IdentityFieldResult = {
+  value: string | null;
+  confidence: number | null;
+  source: "mrz" | "visual" | "derived" | "manual";
+  validation: "valid" | "invalid" | "not_applicable" | "not_checked";
+};
+
 export type IdentityDocument = {
   fullName: string;
-  documentType: "護照" | "身分證";
+  documentType: DocumentType;
   documentNumber: string;
   nationality: string;
   birthDate: string;
-  expiresAt: string;
+  expiresAt: string | null;
+  verificationStatus?: "accepted" | "needs_review";
+  scanId?: string;
+  fields?: Record<string, IdentityFieldResult>;
+  qualityIssues?: string[];
+  modelProfile?: string;
 };
 
 export type FlowErrorCode =
   | "SCAN_FAILED"
   | "SCAN_TIMEOUT"
+  | "INVALID_IMAGE"
+  | "IMAGE_TOO_LARGE"
+  | "UNSUPPORTED_MEDIA_TYPE"
+  | "LOW_RESOLUTION"
+  | "DOCUMENT_CROPPED"
+  | "BLUR_DETECTED"
+  | "GLARE_DETECTED"
+  | "WRONG_DOCUMENT_TYPE"
+  | "WRONG_DOCUMENT_SIDE"
+  | "UNSUPPORTED_DOCUMENT_LAYOUT"
+  | "MULTIPLE_DOCUMENTS"
+  | "OCR_LOW_CONFIDENCE"
+  | "MRZ_NOT_FOUND"
+  | "MRZ_CHECKSUM_FAILED"
+  | "DOCUMENT_EXPIRED"
+  | "OCR_UNAVAILABLE"
+  | "OCR_BUSY"
   | "SUBMIT_FAILED"
   | "OFFLINE";
 
@@ -53,6 +84,7 @@ export type CheckInAction =
   | { type: "START_CHECK_IN" }
   | { type: "SCAN_STARTED" }
   | { type: "SCAN_COMPLETED"; identity: IdentityDocument }
+  | { type: "UPDATE_IDENTITY"; identity: IdentityDocument }
   | {
       type: "SCAN_FAILED";
       errorCode: FlowErrorCode;

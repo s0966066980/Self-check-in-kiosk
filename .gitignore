@@ -37,3 +37,11 @@ server/data/*.json
 .codegraph
 
 *.tsbuildinfo
+
+# Python OCR sidecar
+ocr-service/.venv/
+ocr-service/.pytest_cache/
+ocr-service/**/__pycache__/
+ocr-service/**/*.pyc
+ocr-service/.model-cache/
+ocr-service/*.egg-info/

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestCheckInDependencies } from "../features/check-in/services/defaults";
 import { createMockCheckInService } from "../features/check-in/services/mockCheckInService";
 import { createMockDocumentScanner } from "../features/check-in/services/mockDocumentScanner";
+import type { DocumentScanInput } from "../features/check-in/services/types";
 import { getMessages } from "../i18n";
 import { App } from "./App";
 
@@ -38,6 +39,10 @@ async function uploadAndScan(documentType: "身分證" | "護照" = "身分證")
       name: documentType === "身分證" ? "中華民國身分證" : "護照",
     }),
   );
+  fireEvent.click(screen.getByRole("button", { name: /開始掃描|重新掃描/ }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_000);
+  });
   const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]');
   expect(fileInput).not.toBeNull();
   fireEvent.change(fileInput!, {
@@ -45,11 +50,6 @@ async function uploadAndScan(documentType: "身分證" | "護照" = "身分證")
       files: [new File(["identity"], "identity.png", { type: "image/png" })],
     },
   });
-  fireEvent.click(screen.getByRole("button", { name: /開始掃描|重新掃描/ }));
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1_000);
-  });
-  fireEvent.click(screen.getByRole("button", { name: /已正確放置/ }));
   await act(async () => {
     await vi.runOnlyPendingTimersAsync();
   });
@@ -118,6 +118,31 @@ describe("self check-in kiosk flow", () => {
     expect(
       within(screen.getByText("證件類型").closest("div")!).getByText("護照"),
     ).toBeInTheDocument();
+  });
+
+  it("passes the selected image and stable document code through the scanner interface", async () => {
+    const user = userEvent.setup();
+    const scan = vi.fn(async (_input: DocumentScanInput) => ({
+      fullName: "ANNA MARIA ERIKSSON",
+      documentType: "passport" as const,
+      documentNumber: "L898902C3",
+      nationality: "UTO",
+      birthDate: "1974-08-12",
+      expiresAt: "2032-04-15",
+      verificationStatus: "accepted" as const,
+    }));
+    renderApp({ scanner: { scan } });
+
+    await user.click(screen.getByRole("button", { name: "開始報到" }));
+    await uploadAndScan("護照");
+    await screen.findByRole("heading", { name: "確認資料" });
+
+    expect(scan).toHaveBeenCalledOnce();
+    expect(scan.mock.calls[0][0]).toMatchObject({
+      documentType: "passport",
+      captureSide: "bio_page",
+      image: expect.objectContaining({ name: "identity.png", type: "image/png" }),
+    });
   });
 
   it("opens utility pages from the welcome screen and returns home", async () => {
@@ -330,13 +355,21 @@ describe("self check-in kiosk flow", () => {
     await user.click(screen.getByRole("button", { name: "開始報到" }));
     expect(spokenTexts()).toContainEqual(expect.stringContaining("掃描證件"));
 
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: "開始掃描" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
     fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
       target: {
         files: [new File(["identity"], "identity.png", { type: "image/png" })],
       },
     });
     expect(spokenTexts()).toContainEqual(expect.stringContaining("identity.png"));
+    vi.useRealTimers();
 
+    await screen.findByRole("heading", { name: "確認資料" });
+    await user.click(screen.getByRole("button", { name: "資料不正確" }));
     await user.click(screen.getByRole("button", { name: "取消報到" }));
     await user.click(screen.getByRole("button", { name: "協助" }));
     expect(spokenTexts()).toContainEqual(expect.stringContaining("協助中心"));

@@ -75,6 +75,16 @@ export function checkInReducer(
         errorCode: null,
         errorMessage: null,
       };
+    case "UPDATE_IDENTITY":
+      if (state.page !== "review" || !state.identity) {
+        return state;
+      }
+      return {
+        ...state,
+        identity: action.identity,
+        errorCode: null,
+        errorMessage: null,
+      };
     case "SCAN_FAILED":
       if (state.page !== "scan") {
         return state;

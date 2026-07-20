@@ -54,7 +54,7 @@ export function createMockDocumentScanner(
   } = options;
 
   return {
-    async scan() {
+    async scan(input) {
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         throw new FlowError("OFFLINE", FLOW_ERROR_MESSAGES.OFFLINE);
       }
@@ -66,7 +66,10 @@ export function createMockDocumentScanner(
         if (fail) {
           throw new FlowError("SCAN_FAILED", FLOW_ERROR_MESSAGES.SCAN_FAILED);
         }
-        return document;
+        return {
+          ...document,
+          documentType: input?.documentType ?? document.documentType,
+        };
       })();
 
       return withTimeout(work, timeoutMs);

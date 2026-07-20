@@ -1,9 +1,11 @@
 import {
+  AlertTriangle,
   BadgeCheck,
   BellRing,
   BookOpen,
   CheckCircle2,
   Lightbulb,
+  Pencil,
   RefreshCcw,
   ScanLine,
   X,
@@ -17,6 +19,7 @@ import { useI18n } from "../../i18n/I18nContext";
 type ReviewIdentityPageProps = {
   identity: IdentityDocument | null;
   onConfirm: () => void;
+  onUpdateIdentity: (identity: IdentityDocument) => void;
   onRescan: () => void;
   /** How many times「資料不正確」has already been pressed this session. */
   dataIncorrectCount: number;
@@ -35,12 +38,13 @@ function localizeDocumentType(
   passport: string,
   idCard: string,
 ): string {
-  return documentType === "護照" ? passport : idCard;
+  return documentType === "passport" ? passport : idCard;
 }
 
 export function ReviewIdentityPage({
   identity,
   onConfirm,
+  onUpdateIdentity,
   onRescan,
   dataIncorrectCount,
   onDataIncorrect,
@@ -52,6 +56,27 @@ export function ReviewIdentityPage({
   const t = messages.review;
   const [helpOpen, setHelpOpen] = useState(false);
   const [staffNotified, setStaffNotified] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editErrors, setEditErrors] = useState<Record<string, string>>({});
+  const [savedMessage, setSavedMessage] = useState(false);
+  const [draft, setDraft] = useState(() => ({
+    fullName: identity?.fullName ?? "",
+    documentNumber: identity?.documentNumber ?? "",
+    nationality: identity?.nationality ?? "",
+    birthDate: identity?.birthDate ?? "",
+    expiresAt: identity?.expiresAt ?? "",
+  }));
+
+  useEffect(() => {
+    if (!identity || isEditing) return;
+    setDraft({
+      fullName: identity.fullName,
+      documentNumber: identity.documentNumber,
+      nationality: identity.nationality,
+      birthDate: identity.birthDate,
+      expiresAt: identity.expiresAt ?? "",
+    });
+  }, [identity, isEditing]);
 
   useEffect(() => {
     if (!staffNotified) {
@@ -87,6 +112,63 @@ export function ReviewIdentityPage({
     setStaffNotified(true);
   };
 
+  const beginEditing = () => {
+    if (!identity) return;
+    setDraft({
+      fullName: identity.fullName,
+      documentNumber: identity.documentNumber,
+      nationality: identity.nationality,
+      birthDate: identity.birthDate,
+      expiresAt: identity.expiresAt ?? "",
+    });
+    setEditErrors({});
+    setSavedMessage(false);
+    setIsEditing(true);
+  };
+
+  const saveEdits = () => {
+    if (!identity) return;
+    const required = ["fullName", "documentNumber", "nationality", "birthDate"] as const;
+    const errors = Object.fromEntries(
+      required
+        .filter((field) => !draft[field].trim())
+        .map((field) => [field, t.requiredField]),
+    );
+    if (Object.keys(errors).length > 0) {
+      setEditErrors(errors);
+      return;
+    }
+    const values = {
+      fullName: draft.fullName.trim(),
+      documentNumber: draft.documentNumber.trim().toUpperCase(),
+      nationality: draft.nationality.trim().toUpperCase(),
+      birthDate: draft.birthDate,
+      expiresAt: draft.expiresAt || null,
+    };
+    const manualField = (value: string | null, optional = false) => ({
+      value,
+      confidence: null,
+      source: "manual" as const,
+      validation: value ? "valid" as const : optional ? "not_applicable" as const : "invalid" as const,
+    });
+    onUpdateIdentity({
+      ...identity,
+      ...values,
+      fields: {
+        ...identity.fields,
+        fullName: manualField(values.fullName),
+        documentNumber: manualField(values.documentNumber),
+        nationality: manualField(values.nationality),
+        birthDate: manualField(values.birthDate),
+        expiresAt: manualField(values.expiresAt, true),
+      },
+    });
+    setEditErrors({});
+    setIsEditing(false);
+    setSavedMessage(true);
+    onVoiceHint?.(t.changesSaved);
+  };
+
   if (!identity) {
     return (
       <div className="page flow-page">
@@ -102,6 +184,29 @@ export function ReviewIdentityPage({
     );
   }
 
+  const renderIdentityValue = (fieldName: string, value: string | null) => {
+    const field = identity.fields?.[fieldName];
+    const needsReview =
+      field?.validation === "invalid" ||
+      (field?.confidence !== null &&
+        field?.confidence !== undefined &&
+        field.confidence < 0.85);
+
+    return (
+      <dd>
+        <span className="identity-field-value">{value ?? t.notApplicable}</span>
+        {field?.confidence !== null && field?.confidence !== undefined ? (
+          <span
+            className={`identity-field-meta${needsReview ? " is-warning" : ""}`}
+          >
+            {Math.round(field.confidence * 100)}% ·{" "}
+            {needsReview ? t.confidenceNeedsReview : t.confidenceValid}
+          </span>
+        ) : null}
+      </dd>
+    );
+  };
+
   return (
     <div className="page flow-page">
       <header className="page-header">
@@ -110,14 +215,49 @@ export function ReviewIdentityPage({
         <p>{t.description}</p>
       </header>
 
+      {identity.verificationStatus === "needs_review" ? (
+        <div className="recognition-review-banner" role="alert">
+          <AlertTriangle aria-hidden="true" size={22} />
+          <span>{t.verificationNeedsReview}</span>
+        </div>
+      ) : null}
+
+      {savedMessage ? <div className="identity-save-message" role="status"><CheckCircle2 aria-hidden="true" size={20} />{t.changesSaved}</div> : null}
+
       <GlassPanel className="identity-panel" ariaLabel={t.title}>
         <div className="identity-avatar">
           <BadgeCheck aria-hidden="true" size={36} strokeWidth={1.8} />
         </div>
-        <dl className="identity-list">
+        {isEditing ? (
+          <div className="identity-edit-form">
+            <p>{t.editDescription}</p>
+            {([
+              ["fullName", t.fields.fullName, "text"],
+              ["documentNumber", t.fields.documentNumber, "text"],
+              ["nationality", t.fields.nationality, "text"],
+              ["birthDate", t.fields.birthDate, "date"],
+              ["expiresAt", t.fields.expiresAt, "date"],
+            ] as const).map(([field, label, type]) => (
+              <label className={`identity-edit-field${editErrors[field] ? " has-error" : ""}`} key={field}>
+                <span>{label}{field !== "expiresAt" ? " *" : ""}</span>
+                <input
+                  aria-invalid={Boolean(editErrors[field])}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    setDraft((current) => ({ ...current, [field]: event.target.value }));
+                    if (editErrors[field]) setEditErrors((current) => ({ ...current, [field]: "" }));
+                  }}
+                  type={type}
+                  value={draft[field]}
+                />
+                {editErrors[field] ? <small role="alert">{editErrors[field]}</small> : null}
+              </label>
+            ))}
+          </div>
+        ) : <dl className="identity-list">
           <div>
             <dt>{t.fields.fullName}</dt>
-            <dd>{identity.fullName}</dd>
+            {renderIdentityValue("fullName", identity.fullName)}
           </div>
           <div>
             <dt>{t.fields.documentType}</dt>
@@ -131,33 +271,43 @@ export function ReviewIdentityPage({
           </div>
           <div>
             <dt>{t.fields.documentNumber}</dt>
-            <dd>{identity.documentNumber}</dd>
+            {renderIdentityValue("documentNumber", identity.documentNumber)}
           </div>
           <div>
             <dt>{t.fields.nationality}</dt>
-            <dd>{identity.nationality}</dd>
+            {renderIdentityValue("nationality", identity.nationality)}
           </div>
           <div>
             <dt>{t.fields.birthDate}</dt>
-            <dd>{identity.birthDate}</dd>
+            {renderIdentityValue("birthDate", identity.birthDate)}
           </div>
           <div>
             <dt>{t.fields.expiresAt}</dt>
-            <dd>{identity.expiresAt}</dd>
+            {renderIdentityValue("expiresAt", identity.expiresAt)}
           </div>
-        </dl>
+        </dl>}
       </GlassPanel>
 
       <div className="action-stack">
-        <PrimaryActionButton onClick={onConfirm}>{t.confirm}</PrimaryActionButton>
-        <button
-          className="secondary-action"
-          type="button"
-          onClick={handleDataIncorrect}
-        >
-          <RefreshCcw aria-hidden="true" size={24} />
-          {t.dataIncorrect}
-        </button>
+        {isEditing ? (
+          <>
+            <PrimaryActionButton onClick={saveEdits}>{t.saveChanges}</PrimaryActionButton>
+            <button className="secondary-action" type="button" onClick={() => { setIsEditing(false); setEditErrors({}); }}><X aria-hidden="true" size={22} />{t.cancelEdit}</button>
+          </>
+        ) : (
+          <>
+            <PrimaryActionButton onClick={onConfirm}>{t.confirm}</PrimaryActionButton>
+            <button className="secondary-action" type="button" onClick={beginEditing}><Pencil aria-hidden="true" size={22} />{t.edit}</button>
+            <button
+              className="secondary-action"
+              type="button"
+              onClick={handleDataIncorrect}
+            >
+              <RefreshCcw aria-hidden="true" size={24} />
+              {t.dataIncorrect}
+            </button>
+          </>
+        )}
       </div>
 
       {helpOpen ? (

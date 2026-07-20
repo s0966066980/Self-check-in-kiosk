@@ -1,8 +1,12 @@
-import { Router } from "express";
+import { timingSafeEqual } from "node:crypto";
+import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { interpretWithOllama } from "./interpret.js";
 import { checkOllamaHealth, listOllamaModels } from "./ollamaClient.js";
 import { loadSettings, updateSettings } from "./settingsStore.js";
+import type { DocumentScanGateway } from "./documentScan.js";
+import { createDocumentScanRouter } from "./documentScanRoutes.js";
+import type { ScanRateLimit } from "./documentScanRoutes.js";
 
 const settingsPatchSchema = z.object({
   enabled: z.boolean().optional(),
@@ -24,19 +28,70 @@ const adminTestSchema = interpretSchema.extend({
   settings: settingsPatchSchema.optional(),
 });
 
-export function createRouter(): Router {
+export function createRouter(options: {
+  ocrGateway: DocumentScanGateway;
+  scanRateLimit?: ScanRateLimit;
+  kioskApiToken?: string;
+  adminApiToken?: string;
+}): Router {
   const router = Router();
+
+  const requireToken = (token: string | undefined, header: string): RequestHandler =>
+    (req, res, next) => {
+      if (!token) {
+        next();
+        return;
+      }
+      const supplied = req.get(header) ?? "";
+      const expectedBytes = Buffer.from(token);
+      const suppliedBytes = Buffer.from(supplied);
+      if (
+        expectedBytes.length !== suppliedBytes.length ||
+        !timingSafeEqual(expectedBytes, suppliedBytes)
+      ) {
+        res.status(401).json({ error: { code: "UNAUTHORIZED" } });
+        return;
+      }
+      next();
+    };
+
+  router.use(
+    "/api/document-scans",
+    requireToken(
+      options.kioskApiToken ?? process.env.KIOSK_API_TOKEN,
+      "x-kiosk-token",
+    ),
+    createDocumentScanRouter(options.ocrGateway, options.scanRateLimit),
+  );
 
   router.get("/health", async (_req, res) => {
     const settings = await loadSettings();
-    const ollamaReachable = await checkOllamaHealth(settings.ollamaBaseUrl);
+    const [ollamaReachable, ocrStatus] = await Promise.all([
+      checkOllamaHealth(settings.ollamaBaseUrl),
+      options.ocrGateway.status(),
+    ]);
     res.json({
       ok: true,
       service: "kiosk-server",
       ollamaReachable,
       model: settings.model,
       assistantEnabled: settings.enabled,
+      ocrReady: ocrStatus.ready,
+      ocrVersion: ocrStatus.pipelineVersion ?? null,
+      ocrModel: ocrStatus.modelProfile ?? null,
     });
+  });
+
+  router.use(
+    "/api/admin",
+    requireToken(
+      options.adminApiToken ?? process.env.ADMIN_API_TOKEN,
+      "x-admin-token",
+    ),
+  );
+
+  router.get("/api/admin/ocr/status", async (_req, res) => {
+    res.json(await options.ocrGateway.status());
   });
 
   /** Public runtime config for kiosk clients (no secrets). */

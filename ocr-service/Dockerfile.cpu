@@ -1,0 +1,31 @@
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    OCR_HOST=0.0.0.0 \
+    OCR_PORT=8788 \
+    OCR_DEVICE=cpu \
+    OCR_MODEL_PROFILE=PP-OCRv6_medium \
+    OCR_ENABLE_MKLDNN=false \
+    PADDLE_PDX_CACHE_HOME=/opt/paddlex-cache \
+    PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=true
+
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y curl libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 kioskocr
+
+WORKDIR /app
+COPY pyproject.toml ./
+COPY ocr_service ./ocr_service
+
+RUN pip install --no-cache-dir '.[paddle]' \
+    && python -c "from ocr_service.paddle_engine import build_default_recognizer; build_default_recognizer()" \
+    && chown -R kioskocr:kioskocr /app /opt/paddlex-cache
+
+USER kioskocr
+EXPOSE 8788
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+  CMD curl --fail http://127.0.0.1:8788/ready || exit 1
+
+CMD ["kiosk-ocr"]

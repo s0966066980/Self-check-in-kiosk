@@ -1,34 +1,45 @@
 import {
   AlertCircle,
+  Camera,
   Check,
-  FileImage,
+  ChevronLeft,
   LoaderCircle,
   RotateCcw,
+  ScanSearch,
   Upload,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { GlassPanel } from "../../components/kiosk/GlassPanel";
 import { PrimaryActionButton } from "../../components/kiosk/PrimaryActionButton";
 import type {
-  IdentityDocument,
   ScanStatus,
 } from "../../features/check-in/flowTypes";
+import type {
+  DocumentScanInput,
+  RealtimeScanResult,
+} from "../../features/check-in/services/types";
 import { useI18n } from "../../i18n/I18nContext";
 
-type DocumentType = "id-card" | "passport";
+type DocumentChoice = "id-card" | "passport";
+type CaptureMode = "choose" | "camera";
+type CameraStatus = "idle" | "opening" | "ready" | "error";
+type DetectionStatus = "waiting" | "analyzing" | "retrying" | "detected";
 const PLACEMENT_GUIDANCE_DELAY_MS = 1_000;
+const AUTO_SCAN_INITIAL_DELAY_MS = 700;
+const AUTO_SCAN_RETRY_DELAY_MS = 1_200;
 
 type ScanDocumentPageProps = {
   scanStatus: ScanStatus;
   errorMessage: string | null;
   isOnline: boolean;
-  onScan: (documentType: IdentityDocument["documentType"]) => void;
+  onScan: (input: DocumentScanInput) => void;
+  onDetectFrame: (input: DocumentScanInput) => Promise<RealtimeScanResult>;
   onCancel: () => void;
   onVoiceHint?: (message: string) => void;
 };
 
-function DocumentTypeIcon({ type }: { type: DocumentType }) {
+function DocumentTypeIcon({ type }: { type: DocumentChoice }) {
   if (type === "id-card") {
     return (
       <svg aria-hidden="true" className="document-artwork" viewBox="0 0 240 150">
@@ -121,7 +132,7 @@ function PassportArtwork({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function DocumentArtwork({ type, compact = false }: { type: DocumentType; compact?: boolean }) {
+function DocumentArtwork({ type, compact = false }: { type: DocumentChoice; compact?: boolean }) {
   return type === "id-card" ? <IdCardArtwork compact={compact} /> : <PassportArtwork compact={compact} />;
 }
 
@@ -130,61 +141,223 @@ export function ScanDocumentPage({
   errorMessage,
   isOnline,
   onScan,
+  onDetectFrame,
   onCancel,
   onVoiceHint,
 }: ScanDocumentPageProps) {
   const { messages } = useI18n();
   const t = messages.scan;
-  const [documentType, setDocumentType] = useState<DocumentType>("id-card");
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [documentType, setDocumentType] = useState<DocumentChoice>("id-card");
   const [isPreparing, setIsPreparing] = useState(false);
   const [showPlacement, setShowPlacement] = useState(false);
-  const placementButtonRef = useRef<HTMLButtonElement>(null);
+  const [captureMode, setCaptureMode] = useState<CaptureMode>("choose");
+  const [cameraStatus, setCameraStatus] = useState<CameraStatus>("idle");
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [detectionStatus, setDetectionStatus] = useState<DetectionStatus>("waiting");
+  const [detectionMessage, setDetectionMessage] = useState<string | null>(null);
+  const uploadButtonRef = useRef<HTMLButtonElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const cameraRequestRef = useRef(0);
+  const detectionSessionRef = useRef(0);
+  const detectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isScanning = scanStatus === "scanning";
   const hasError = scanStatus === "error";
   const isBusy = isPreparing || isScanning;
-  const canScan = Boolean(selectedFile) && !isBusy && isOnline;
+  const canStart = !isBusy && isOnline;
+
+  const stopCamera = () => {
+    cameraRequestRef.current += 1;
+    detectionSessionRef.current += 1;
+    if (detectionTimerRef.current) clearTimeout(detectionTimerRef.current);
+    detectionTimerRef.current = null;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraStatus("idle");
+    setDetectionStatus("waiting");
+    setDetectionMessage(null);
+  };
+
+  const closePlacement = () => {
+    stopCamera();
+    setCaptureMode("choose");
+    setCameraError(null);
+    setShowPlacement(false);
+  };
 
   useEffect(() => () => {
     if (timerRef.current) clearTimeout(timerRef.current);
+    if (detectionTimerRef.current) clearTimeout(detectionTimerRef.current);
+    detectionSessionRef.current += 1;
+    cameraRequestRef.current += 1;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
 
   useEffect(() => {
     if (!showPlacement) return;
-    placementButtonRef.current?.focus();
+    if (captureMode === "choose") uploadButtonRef.current?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShowPlacement(false);
+      if (event.key === "Escape") closePlacement();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [showPlacement]);
+  }, [captureMode, showPlacement]);
 
-  const selectFile = (file: File | null) => {
-    if (previewUrl && typeof URL.revokeObjectURL === "function") {
-      URL.revokeObjectURL(previewUrl);
+  useEffect(() => {
+    if (cameraStatus !== "ready" || !videoRef.current || !streamRef.current) return;
+    videoRef.current.srcObject = streamRef.current;
+    void videoRef.current.play().catch(() => {
+      stopCamera();
+      setCameraStatus("error");
+      setCameraError(t.cameraUnavailable);
+    });
+  }, [cameraStatus, t.cameraUnavailable]);
+
+  const captureVideoFrame = useCallback((): Promise<File | null> => {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
+      return Promise.resolve(null);
     }
-    setSelectedFile(file);
-    if (file) {
-      onVoiceHint?.(`${t.selectedFile}: ${file.name}. ${t.uploadHint}`);
-    }
-    setPreviewUrl(
-      file && typeof URL.createObjectURL === "function"
-        ? URL.createObjectURL(file)
-        : null,
-    );
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) return Promise.resolve(null);
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => {
+        resolve(blob
+          ? new File([blob], `live-document-${Date.now()}.jpg`, { type: "image/jpeg" })
+          : null);
+      }, "image/jpeg", 0.92);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (captureMode !== "camera" || cameraStatus !== "ready") return;
+    const sessionId = detectionSessionRef.current + 1;
+    detectionSessionRef.current = sessionId;
+    let cancelled = false;
+
+    const schedule = (delay: number) => {
+      if (cancelled || detectionSessionRef.current !== sessionId) return;
+      detectionTimerRef.current = setTimeout(() => void analyzeFrame(), delay);
+    };
+
+    const analyzeFrame = async () => {
+      if (cancelled || detectionSessionRef.current !== sessionId) return;
+      const image = await captureVideoFrame();
+      if (!image) {
+        setDetectionStatus("waiting");
+        setDetectionMessage(t.cameraNotReady);
+        schedule(AUTO_SCAN_RETRY_DELAY_MS);
+        return;
+      }
+
+      setDetectionStatus("analyzing");
+      setDetectionMessage(t.autoAnalyzingHint);
+      const result = await onDetectFrame({
+        documentType: documentType === "id-card" ? "national_id" : "passport",
+        captureSide: documentType === "id-card" ? "front" : "bio_page",
+        image,
+      });
+      if (cancelled || detectionSessionRef.current !== sessionId) return;
+      if (result.status === "detected") {
+        setDetectionStatus("detected");
+        setDetectionMessage(t.autoDetectedHint);
+        return;
+      }
+      setDetectionStatus("retrying");
+      setDetectionMessage(result.message);
+      schedule(AUTO_SCAN_RETRY_DELAY_MS);
+    };
+
+    setDetectionStatus("waiting");
+    setDetectionMessage(t.autoDetectingHint);
+    schedule(AUTO_SCAN_INITIAL_DELAY_MS);
+    return () => {
+      cancelled = true;
+      if (detectionTimerRef.current) clearTimeout(detectionTimerRef.current);
+      detectionTimerRef.current = null;
+    };
+  }, [cameraStatus, captureMode, captureVideoFrame, documentType, onDetectFrame, t]);
+
+  const scanFile = (file: File | null) => {
+    if (!file) return;
+    onVoiceHint?.(`${t.selectedFile}: ${file.name}. ${t.scanningHint}`);
+    closePlacement();
+    onScan({
+      documentType: documentType === "id-card" ? "national_id" : "passport",
+      captureSide: documentType === "id-card" ? "front" : "bio_page",
+      image: file,
+    });
   };
 
-  useEffect(() => () => {
-    if (previewUrl && typeof URL.revokeObjectURL === "function") {
-      URL.revokeObjectURL(previewUrl);
+  const openCamera = async () => {
+    setCaptureMode("camera");
+    stopCamera();
+    setCameraStatus("opening");
+    setCameraError(null);
+    const requestId = cameraRequestRef.current + 1;
+    cameraRequestRef.current = requestId;
+
+    if (window.isSecureContext === false) {
+      setCameraStatus("error");
+      setCameraError(t.cameraSecureContextRequired);
+      return;
     }
-  }, [previewUrl]);
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraStatus("error");
+      setCameraError(t.cameraUnavailable);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: "environment" },
+          height: { ideal: 1080 },
+          width: { ideal: 1920 },
+        },
+      });
+      if (cameraRequestRef.current !== requestId) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      streamRef.current = stream;
+      setCameraStatus("ready");
+      setDetectionStatus("waiting");
+      setDetectionMessage(t.autoDetectingHint);
+      onVoiceHint?.(t.cameraReady);
+    } catch (error) {
+      if (cameraRequestRef.current !== requestId) return;
+      setCameraStatus("error");
+      setCameraError(
+        error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError")
+          ? t.cameraPermissionDenied
+          : t.cameraUnavailable,
+      );
+    }
+  };
+
+  const captureCameraImage = async () => {
+    const image = await captureVideoFrame();
+    if (!image) {
+      setCameraStatus("error");
+      setCameraError(t.cameraNotReady);
+      return;
+    }
+    scanFile(image);
+  };
 
   const startPreparation = () => {
-    if (!canScan) return;
+    if (!canStart) return;
     setIsPreparing(true);
     onVoiceHint?.(`${t.preparing}. ${t.preparingHint}`);
     timerRef.current = setTimeout(() => {
@@ -213,9 +386,7 @@ export function ScanDocumentPage({
         ? t.scanning
         : hasError
           ? t.failed
-          : selectedFile
-            ? `${t.selectedFile}：${selectedFile.name}`
-            : t.waiting;
+          : t.waiting;
 
   const statusDetail = !isOnline
     ? messages.common.offlineHint
@@ -225,9 +396,7 @@ export function ScanDocumentPage({
         ? t.scanningHint
         : hasError && errorMessage
           ? errorMessage
-          : selectedFile
-            ? t.uploadHint
-            : t.waitingHint;
+          : t.waitingHint;
 
   return (
     <div className="page flow-page scan-upload-page">
@@ -258,26 +427,6 @@ export function ScanDocumentPage({
           </div>
         </fieldset>
 
-        <label className={`document-upload ${selectedFile ? "has-file" : ""} ${isBusy ? "is-disabled" : ""}`}>
-          <input
-            accept="image/jpeg,image/png,image/webp"
-            disabled={isBusy}
-            onChange={(event) => selectFile(event.target.files?.[0] ?? null)}
-            type="file"
-          />
-          {previewUrl ? (
-            <img alt="" className="upload-preview" src={previewUrl} />
-          ) : selectedFile ? (
-            <FileImage aria-hidden="true" size={34} />
-          ) : (
-            <Upload aria-hidden="true" size={34} />
-          )}
-          <span className="upload-copy">
-            <strong>{selectedFile ? t.replaceImage : t.uploadLabel}</strong>
-            <span>{selectedFile?.name ?? t.uploadHint}</span>
-          </span>
-        </label>
-
         <div className={`scan-upload-status ${hasError ? "is-error" : ""}`} aria-live="polite">
           {isBusy ? <LoaderCircle aria-hidden="true" className="spin-icon" size={28} /> : null}
           {hasError ? <AlertCircle aria-hidden="true" size={28} /> : null}
@@ -289,7 +438,7 @@ export function ScanDocumentPage({
       </GlassPanel>
 
       <div className="action-stack">
-        <PrimaryActionButton disabled={!canScan} onClick={startPreparation} aria-busy={isBusy}>
+        <PrimaryActionButton disabled={!canStart} onClick={startPreparation} aria-busy={isBusy}>
           {isBusy ? t.scanningAction : hasError ? t.retry : t.startScan}
         </PrimaryActionButton>
         <button className="secondary-action" type="button" onClick={onCancel} disabled={isBusy}>
@@ -300,10 +449,10 @@ export function ScanDocumentPage({
 
       {showPlacement ? (
         <div className="placement-overlay" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setShowPlacement(false);
+          if (event.target === event.currentTarget) closePlacement();
         }}>
           <section aria-describedby="placement-description" aria-labelledby="placement-title" aria-modal="true" className="placement-dialog" role="dialog">
-            <button aria-label={t.closePlacement} className="placement-close" onClick={() => setShowPlacement(false)} type="button">
+            <button aria-label={t.closePlacement} className="placement-close" onClick={closePlacement} type="button">
               <X aria-hidden="true" size={24} />
             </button>
             <header>
@@ -315,34 +464,83 @@ export function ScanDocumentPage({
                   : t.passportPlacementDescription}
               </p>
             </header>
-            <div className="placement-visual">
-              <div className={`placement-document placement-document-${documentType}`}>
-                <DocumentArtwork type={documentType} />
-              </div>
-              <div className="placement-arrow" aria-hidden="true"><span>↓</span></div>
-              <div className="scanner-bed">
-                <span>{t.placementSurface}</span>
-                <div className="scanner-alignment-mark" aria-hidden="true" />
-                <div className={`scanner-bed-document scanner-bed-document-${documentType}`}>
-                  <DocumentArtwork type={documentType} compact />
+            {captureMode === "choose" ? (
+              <>
+                <div className="placement-visual">
+                  <div className={`placement-document placement-document-${documentType}`}>
+                    <DocumentArtwork type={documentType} />
+                  </div>
+                  <div className="placement-arrow" aria-hidden="true"><span>↓</span></div>
+                  <div className="scanner-bed">
+                    <span>{t.placementSurface}</span>
+                    <div className="scanner-alignment-mark" aria-hidden="true" />
+                    <div className={`scanner-bed-document scanner-bed-document-${documentType}`}>
+                      <DocumentArtwork type={documentType} compact />
+                    </div>
+                  </div>
+                </div>
+                <p className="placement-instruction">
+                  <Check aria-hidden="true" size={20} />
+                  {documentType === "id-card"
+                    ? t.idPlacementInstruction
+                    : t.passportPlacementInstruction}
+                </p>
+                <div className="capture-method-section">
+                  <strong>{t.chooseCaptureMethod}</strong>
+                  <div className="capture-method-options">
+                    <button className="capture-method" onClick={() => fileInputRef.current?.click()} ref={uploadButtonRef} type="button">
+                      <Upload aria-hidden="true" size={26} />
+                      <span><strong>{t.uploadMethod}</strong><small>{t.uploadMethodHint}</small></span>
+                    </button>
+                    <input
+                      accept="image/jpeg,image/png,image/webp"
+                      className="capture-file-input"
+                      onChange={(event) => {
+                        scanFile(event.target.files?.[0] ?? null);
+                        event.target.value = "";
+                      }}
+                      ref={fileInputRef}
+                      type="file"
+                    />
+                    <button className="capture-method" onClick={() => void openCamera()} type="button">
+                      <Camera aria-hidden="true" size={26} />
+                      <span><strong>{t.cameraMethod}</strong><small>{t.cameraMethodHint}</small></span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="camera-capture">
+                <div className={`camera-preview ${cameraStatus === "error" ? "is-error" : ""}`}>
+                  <video aria-label={t.cameraPreviewLabel} autoPlay muted playsInline ref={videoRef} />
+                  {cameraStatus === "ready" ? <div aria-hidden="true" className={`camera-frame camera-frame-${documentType}`} /> : null}
+                  {cameraStatus === "opening" ? <div className="camera-message"><LoaderCircle aria-hidden="true" className="spin-icon" /><span>{t.cameraOpening}</span></div> : null}
+                  {cameraStatus === "error" ? <div className="camera-message" role="alert"><AlertCircle aria-hidden="true" /><span>{cameraError}</span></div> : null}
+                </div>
+                {cameraStatus === "ready" ? (
+                  <div className={`auto-detection-status is-${detectionStatus}`} aria-live="polite">
+                    {detectionStatus === "analyzing" ? <LoaderCircle aria-hidden="true" className="spin-icon" size={22} /> : <ScanSearch aria-hidden="true" size={22} />}
+                    <span>
+                      <strong>{detectionStatus === "analyzing" ? t.autoAnalyzing : detectionStatus === "detected" ? t.autoDetected : t.autoDetecting}</strong>
+                      <small>{detectionMessage ?? t.autoDetectingHint}</small>
+                    </span>
+                  </div>
+                ) : null}
+                <p className="camera-hint">{t.cameraHint}</p>
+                <div className="placement-actions camera-actions">
+                  <button className="secondary-action" onClick={() => {
+                    stopCamera();
+                    setCaptureMode("choose");
+                    setCameraError(null);
+                  }} type="button"><ChevronLeft aria-hidden="true" size={20} />{t.backToMethods}</button>
+                  {cameraStatus === "error" ? (
+                    <button className="placement-confirm" onClick={() => void openCamera()} type="button"><span>{t.retryCamera}</span><Camera aria-hidden="true" size={22} /></button>
+                  ) : (
+                    <button className="placement-confirm" disabled={cameraStatus !== "ready" || detectionStatus === "detected"} onClick={() => void captureCameraImage()} type="button"><span>{t.capturePhoto}</span><Camera aria-hidden="true" size={22} /></button>
+                  )}
                 </div>
               </div>
-            </div>
-            <p className="placement-instruction">
-              <Check aria-hidden="true" size={20} />
-              {documentType === "id-card"
-                ? t.idPlacementInstruction
-                : t.passportPlacementInstruction}
-            </p>
-            <div className="placement-actions">
-              <button className="secondary-action" onClick={() => setShowPlacement(false)} type="button">{t.closePlacement}</button>
-              <button className="placement-confirm" onClick={() => {
-                setShowPlacement(false);
-                onScan(documentType === "id-card" ? "身分證" : "護照");
-              }} ref={placementButtonRef} type="button">
-                <span>{t.confirmPlacement}</span><Check aria-hidden="true" size={22} />
-              </button>
-            </div>
+            )}
           </section>
         </div>
       ) : null}

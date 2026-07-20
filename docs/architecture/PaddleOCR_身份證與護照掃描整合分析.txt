@@ -1,0 +1,952 @@
+Self-check-in Kiosk：PaddleOCR 身份證／護照掃描整合分析與實作藍圖
+=====================================================================
+
+文件狀態：規劃稿（尚未開發）
+查證日期：2026-07-20（Asia/Taipei）
+專案基準：commit f7090de
+範圍：技術可行性、現況差距、目標架構、資料契約、實作順序、測試與上線條件
+
+重要聲明
+--------
+
+1. 本次沒有安裝 PaddleOCR、PaddlePaddle、PaddleX 或任何新依賴。
+2. 本次沒有修改 Kiosk、Admin、server 的現有程式行為。
+3. 本文件中的「掃描」是影像文字辨識與欄位抽取，不是證件真偽鑑定。
+4. PaddleOCR 能提供文字、位置、信心分數與文件預處理能力；護照 MRZ 規則、台灣身分證欄位映射、校驗、信心門檻、個資生命週期與人工覆核仍須由本專案實作。
+5. 若產品需求包含晶片讀取（ePassport NFC）、防偽紋理／全像圖／UV 驗證、人臉比對或活體檢測，必須另立專案模組；PaddleOCR 本身不涵蓋這些能力。
+
+
+一、結論摘要
+============
+
+可行性結論：可行，但不能把「安裝 PaddleOCR」等同於「身份證與護照掃描完成」。
+
+建議方案：
+
+  Kiosk React
+      │ multipart image + document type
+      ▼
+  既有 Express server（公開接口、驗證、限流、逾時、稽核）
+      │ 私有內網請求
+      ▼
+  新增 Python OCR sidecar（PaddleOCR + 預處理 + 欄位抽取 + 規則校驗）
+
+建議以 PaddleOCR 3.7.0／PP-OCRv6 作為 PoC 的第一個固定基準版本。截至查證日，官方最新 GitHub release 是 3.7.0（2026-06-11），其中 PP-OCRv6 提供 tiny、small、medium 三種規模，並以單一模型統一支援中文、英文、日文及多種拉丁字母語言。實際進入開發時仍須固定 Python 套件、推論引擎、模型檔及容器 digest，不能追蹤 main 或在正式環境啟動時自動抓最新模型。（官方來源 1、2、10）
+
+推薦 server-side sidecar，而不把瀏覽器版當正式主路徑，原因如下：
+
+- 證件影像是高敏感個資，集中於受控主機較容易實施 TLS、權限、TTL 刪除、稽核與禁止日誌落地。
+- Kiosk 硬體規格與瀏覽器 WebGPU／WASM 能力可能不一致；server-side 較容易固定模型與效能。
+- 官方 PaddleOCR.js 目前文件示範 PP-OCRv5；最新 PP-OCRv6 的正式服務端能力更適合先做品質基準。
+- 欄位抽取、MRZ 校驗與身分證模板規則不是純 OCR，應集中在一個深模組內，不應散落在 React 頁面。
+- 現有專案已經有 Kiosk → Express → 本機模型（Ollama）的部署模式，OCR sidecar 可沿用相同運維觀念。
+
+建議第一版只支援明確範圍：
+
+- 護照：個資頁（bio-data page），優先以 MRZ 為主要資料來源，視覺欄位為交叉比對來源。
+- 台灣國民身分證：先確認要支援的版本、正反面與後端報到真正需要的欄位，再定模板。
+- 輸入：JPEG／PNG；WebP 是否保留需先用實際影像測試解碼相容性。
+- 輸出：現有報到需要的最小欄位，不收集無用途欄位。
+- 無法通過品質、格式、校驗或信心門檻時，一律要求重掃或轉人工，不自動猜值。
+
+
+二、目前專案功能與真實狀態
+==========================
+
+2.1 現有三層架構
+----------------
+
+- Kiosk：React 18 + Vite 5，根目錄 src/。
+- Admin：獨立 React + Vite app，位於 admin/。
+- API server：Express + TypeScript，位於 server/，目前代理 Ollama 並保存助理設定。
+- 狀態：App 以 useReducer(checkInReducer) 管理 welcome → scan → review → confirm → complete。
+- 依賴注入：App 接受 CheckInDependencies，已有 DocumentScanner、CheckInService、AssistantService 等接口。
+- 預設掃描器：createMockDocumentScanner；延遲後直接回傳固定 mockIdentityDocument。
+
+這個結構具備良好的整合起點：DocumentScanner 已是一個真實 seam，因為未來會同時存在正式 HTTP adapter 與測試／展示用 mock adapter。應深化這個模組，而不是在 ScanDocumentPage 直接 import PaddleOCR 或 fetch OCR endpoint。
+
+2.2 現有掃描頁已做到的部分
+--------------------------
+
+來源：src/pages/ScanDocumentPage/ScanDocumentPage.tsx:128
+
+- 使用者可選「身分證」或「護照」。
+- 可選 JPEG、PNG、WebP 檔案並在頁面預覽。
+- 有 preparing、scanning、error、offline 顯示與放置教學。
+- 有 i18n、鍵盤 Escape、焦點控制、語音提示與 URL.revokeObjectURL 清理。
+- 只有選到檔案且在線時才可啟動掃描。
+
+2.3 目前最重要的斷點
+--------------------
+
+來源：
+- src/pages/ScanDocumentPage/ScanDocumentPage.tsx:139、165、261、339
+- src/app/App.tsx:119
+- src/features/check-in/services/types.ts:7
+- src/features/check-in/services/mockDocumentScanner.ts:45
+
+影像目前完全沒有送進掃描器：
+
+1. ScanDocumentPage 把 File 保存在頁面 local state。
+2. 使用者確認放置時，只呼叫 onScan("身分證" | "護照")。
+3. App.handleScan 再呼叫 deps.scanner.scan()；scan 沒有參數。
+4. defaultDocumentScanner 是 mock，等待約五秒後回傳固定資料。
+5. App 最後才用使用者選擇的 documentType 覆蓋 mock 結果。
+
+因此目前看到的「上傳」只是 UI；檔案沒有被辨識、上傳或驗證。
+
+2.4 現有 domain model 的限制
+---------------------------
+
+來源：src/features/check-in/flowTypes.ts:15
+
+現有 IdentityDocument 只有：
+
+- fullName
+- documentType（以中文顯示文字當 domain value）
+- documentNumber
+- nationality
+- birthDate
+- expiresAt（必填字串）
+
+問題：
+
+- 身分證未必具有本流程所定義的到期日，expiresAt 不應對所有證件強制必填。
+- 沒有 field-level confidence、資料來源、校驗結果或是否需人工覆核。
+- 沒有影像品質結果（模糊、反光、裁切、方向、解析度）。
+- 沒有區分 OCR 成功、欄位抽取失敗、文件不支援、MRZ 校驗失敗等錯誤。
+- documentType 使用「護照／身分證」中文 UI 字串，不利於 API、版本演進與多語系；應改為穩定代碼 passport／national_id，再由 i18n 顯示。
+- ReviewIdentityPage 只顯示資料並允許確認或重掃，沒有低信心提示、欄位修正或人工覆核狀態。
+
+2.5 server 現況差距
+------------------
+
+來源：
+- server/src/index.ts:9
+- server/src/routes.ts:27
+
+- Express 只開 express.json({ limit: "256kb" })，沒有 multipart image upload。
+- 路由只有 health、runtime config、Ollama／assistant 與 Admin 設定。
+- 沒有 OCR client、影像驗證、OCR health、逾時／取消、排隊或回壓。
+- /health 目前只表達 server 與 Ollama 狀態，不能代表 OCR 模型已載入。
+- CORS 目前是全開；正式 Kiosk 部署前應限制來源，OCR 路由還需機台認證或內網控制。
+
+2.6 稽核與個資現況
+------------------
+
+來源：src/features/audit/auditLog.ts:23
+
+AuditEvent 的註解明確要求 meta 不得包含姓名、證件號等個資，且目前只存在瀏覽器記憶體；這個方向應保留。但它靠開發者自律，沒有 runtime redaction。新增 OCR 後必須：
+
+- 稽核只記 scanId、machineId、documentType、outcome、errorCode、latency bucket、模型版本。
+- 禁止記錄姓名、證件號、生日、MRZ、OCR raw text、Base64、檔名及影像路徑。
+- 對 logger 加 allowlist／redaction，避免 upstream error 把請求內容帶入日誌。
+
+
+三、PaddleOCR 官方能力評估
+========================
+
+3.1 版本與模型
+--------------
+
+截至 2026-07-20：
+
+- 官方 GitHub 最新 release：PaddleOCR 3.7.0，2026-06-11。
+- 3.7.0 發布 PP-OCRv6，提供 tiny／small／medium 三檔模型。
+- 官方宣稱 PP-OCRv6 單一模型涵蓋中文、英文、日文及 46 種拉丁字母語言，適合混合語言證件。
+- PP-OCRv6 release 說明列出相對 PP-OCRv5 的偵測、辨識與 CPU 效能改善；這些是官方通用基準，不可直接當成本專案身分證／護照欄位正確率。
+- PaddleOCR 3.7 一般 OCR pipeline 的官方預設是 PP-OCRv6_medium；是否改用 small／tiny 仍應由本專案真機評測決定。
+
+來源：官方來源 1、2、4、5、10。
+
+建議：PoC 同時記錄模型檔 checksum、pipeline config、推論引擎、CPU／GPU、作業系統與實際測試集結果，不只記「PaddleOCR 3.7」。
+
+3.2 一般 OCR pipeline 可提供的資料
+---------------------------------
+
+官方 OCR pipeline 可回傳：
+
+- 偵測到的文字行。
+- 每行辨識文字 rec_texts。
+- 每行信心分數 rec_scores。
+- 多邊形／方框座標 rec_polys、rec_boxes。
+- 文件方向、文字行方向、預處理等設定與結果。
+
+這些資料足夠作為「欄位抽取模組」的輸入，但官方通用 OCR 不會自動保證哪一行是護照號、生日或身分證字號。
+
+來源：官方來源 5。
+
+3.3 文件影像預處理
+------------------
+
+官方 Document Image Preprocessing pipeline 提供：
+
+- 文件方向分類（0、90、180、270 度）。
+- 文件幾何扭曲校正（unwarping）。
+- 可在 Python pipeline 或服務化部署中控制是否啟用。
+
+這對手機拍照、護照頁彎曲與放置方向錯誤很有用。但預處理不能取代輸入品質檢查；嚴重反光、裁切、低解析或防偽底紋干擾仍可能導致錯讀。
+
+來源：官方來源 6。
+
+3.4 官方服務化部署
+------------------
+
+PaddleOCR 官方建議用 PaddleX 服務化：
+
+- Basic Serving：適合快速驗證。
+- High-Stability Serving：基於 NVIDIA Triton，適合需要較高穩定性與可調效能的部署。
+- 官方 CLI 形式為 paddlex --serve --pipeline OCR，可指定 host、port、device、pipeline config 與高效能推論選項。
+- 官方 OCR REST 範例以 Base64 image 呼叫 /ocr，回傳 ocrResults 與可選視覺化影像。
+
+本專案 PoC 可先用官方 Basic Serving 驗證模型；正式架構建議在其前面保留本專案自己的 OCR interface，避免 Kiosk 或 Express 依賴 PaddleX 的大型原始 response shape。
+
+來源：官方來源 5、7。
+
+3.5 PaddleOCR.js 瀏覽器方案
+--------------------------
+
+官方 PaddleOCR.js：
+
+- npm package：@paddleocr/paddleocr-js。
+- 可把 File／Blob 直接交給 predict。
+- 可用 Web Worker，底層管理 OpenCV.js 與 ONNX Runtime。
+- 官方目前文件示範 PP-OCRv5 mobile detection／recognition models。
+- 啟用 threaded WASM 或 WebGPU 時，host app 需處理 COOP／COEP 等 headers。
+
+適用情境：完全離線、受控且硬體一致的 Kiosk，或快速前端 PoC。
+
+不建議作本專案第一個正式方案的原因：
+
+- Kiosk 瀏覽器／GPU 差異會造成首次模型下載、記憶體、延遲與相容性不一致。
+- 仍須另寫 MRZ、身分證模板、校驗與信心政策。
+- 模型與 pipeline 更新散布到每台 Kiosk，版本治理較難。
+- 官方示範目前仍以 PP-OCRv5 為主，不能直接假設具有 3.7.0 PP-OCRv6 的同等能力。
+
+它可保留為第二個 adapter，未來若「完全離線且影像不可離開機台」成為硬需求，再用相同 DocumentScanner interface 替換。
+
+來源：官方來源 1、2、8。
+
+3.6 PP-ChatOCR／Key Information Extraction
+------------------------------------------
+
+PP-ChatOCRv4 可結合 OCR、LLM、MLLM 做 key information extraction，也支援服務化與指定 key list。它適合複雜、非固定版面的文件。
+
+不建議放入身份證／護照 MVP：
+
+- 護照 MRZ 與固定版面身分證有明確規則，應優先使用可重現的解析與校驗。
+- LLM／MLLM 會增加模型資源、延遲、非決定性與個資傳遞風險。
+- 若 chat model 使用外部服務，證件影像／文字可能離開受控環境。
+- 通用資訊抽取結果仍必須通過格式與 checksum，不能直接信任生成結果。
+
+只有在支援大量不同國家證件、版面持續變動，且 deterministic extractor 維護成本過高時，才應另做受控比較實驗。
+
+來源：官方來源 9。
+
+3.7 安裝與授權
+--------------
+
+- 官方 inference 安裝方式是先選擇推論引擎，再安裝 paddleocr；一般 OCR 與文件預處理不需要 all optional group。
+- document parsing／information extraction 等能力才需要 doc-parser、ie 或 all 等額外 dependency group。
+- 從 GitHub main 安裝會追蹤開發分支；正式專案不應這樣做。
+- PaddleOCR repository 採 Apache License 2.0。導入時仍須保存 LICENSE／NOTICE、確認模型檔與所有 transitive dependencies 的授權，並產生 SBOM。
+
+官方 3.7 版本對照資料顯示 PaddleOCR 3.7.x 對應 PaddleX >=3.7.0,<3.8.0，並要求 PaddlePaddle >=3.0.0；實際 lock 仍須按選定 inference engine 與 CPU／GPU 平台解析。（官方來源 3、10）
+
+規劃中的安裝原則（本次未執行）：
+
+1. 在 repo 新增獨立 ocr-service/ Python workspace，不把 Python 套件塞進 Node workspace。
+2. 以官方相容性矩陣固定 Python、PaddlePaddle／Transformers engine、paddleocr 與模型版本。
+3. 以 lock file 和 container digest 重現環境。
+4. build 階段下載模型並驗證 checksum；production 啟動時只讀本地模型，避免臨時連外或版本漂移。
+5. CPU 與 GPU image 分開，不在同一 image 自動猜 CUDA 組合。
+
+
+四、方案比較與決策
+==================
+
+方案 A：瀏覽器直接使用 PaddleOCR.js
+
+優點：影像可不離開 Kiosk；TypeScript 整合直接；不新增 Python runtime。
+缺點：目前官方示範 PP-OCRv5；首次模型下載與瀏覽器資源成本高；硬體差異大；版本與監控分散；仍需自行解析與校驗。
+判定：保留為未來完全離線 adapter，不作第一版主方案。
+
+方案 B：Express 直接呼叫官方 PaddleX OCR serving
+
+優點：PoC 最快；官方部署路徑；Node 不需載入 Python。
+缺點：官方接口回傳通用 OCR 結果與可選 Base64 圖；本專案仍要做欄位抽取、錯誤正規化與個資控制；若直接暴露給 Kiosk 會造成淺層 pass-through。
+判定：適合 Phase 1 模型驗證，正式版前加本專案的深模組接口。
+
+方案 C：repo 內新增 Python OCR sidecar（推薦）
+
+優點：PaddleOCR、預處理、欄位抽取、MRZ／身分證校驗與信心政策集中；回應可保持小而穩定；易固定模型與做離線部署；Express／Kiosk 不依賴 Paddle 原始格式。
+缺點：新增 Python／容器／模型運維；需處理 warm-up、CPU/GPU image、健康檢查、queue 與資源限制。
+判定：正式目標架構。
+
+方案 D：把 PaddleOCR repository 原始碼 vendor 到現有 src/ 或 server/
+
+優點：無實質優勢。
+缺點：混合 Node 與 Python 生命週期；升級、授權、映像大小與建置複雜；容易 fork 官方實作。
+判定：不採用。只有需要訓練或修改 PaddleOCR 原始碼時，才在獨立實驗環境 clone 固定 tag；正式 runtime 仍使用封裝與固定 artifact。
+
+
+五、目標架構與模組接縫
+======================
+
+5.1 外部資料流
+--------------
+
+[ScanDocumentPage]
+  選擇檔案／相機拍攝
+        │ File + stable documentType
+        ▼
+[DocumentScanner interface in Kiosk]
+        │ HttpDocumentScanner adapter：multipart/form-data
+        ▼
+[POST /api/document-scans in Express]
+  認證 → MIME/magic bytes/尺寸驗證 → requestId → timeout/rate limit
+        │ private HTTP / Unix socket
+        ▼
+[DocumentRecognition module in Python sidecar]
+  解碼 → 品質檢查 → 方向/校正 → PaddleOCR → 欄位抽取
+  → 格式/checksum/交叉比對 → confidence policy → 正規化結果
+        │ 不含原圖、不含 raw OCR 的穩定 response
+        ▼
+[Express response validation]
+        ▼
+[checkInReducer]
+  accepted → review
+  needs_review → review + 警示／人工處理
+  rejected → scan + 指定重掃原因
+
+5.2 深模組設計
+--------------
+
+模組 1：Kiosk DocumentScanner
+
+Interface（呼叫者只需知道這些）：
+
+  scan({ documentType, image, side?, signal? }) -> Promise<DocumentScanResult>
+
+Implementation 隱藏：multipart、URL、timeout、AbortController、HTTP status mapping、JSON schema validation。
+
+Adapters：
+
+- HttpDocumentScanner：正式 Kiosk。
+- MockDocumentScanner：單元測試、UI demo、OCR service 不可用時的開發模式（正式環境不可 fallback 為假資料）。
+
+模組 2：server DocumentScanGateway
+
+Interface：
+
+  recognize(validatedUpload, context) -> Promise<NormalizedOcrResult>
+
+Implementation 隱藏：OCR service URL、transport、deadline、重試政策、circuit breaker、response schema。
+
+Adapters：
+
+- PaddleOcrHttpAdapter：production。
+- InMemoryOcrAdapter：server contract tests。
+
+模組 3：OCR sidecar DocumentRecognition
+
+Interface：
+
+  recognize(imageBytes, documentType, captureSide) -> DocumentScanResult
+
+Implementation 隱藏：OpenCV decode、PaddleOCR pipeline、模型選擇、座標排序、MRZ crop、模板、字元修正、checksum、信心聚合。
+
+這個模組應該夠深：Kiosk 與 Express 不需要知道 rec_polys、PaddleX prunedResult 或模型內部名稱。刪除它時，OCR、解析與校驗複雜度會重新散布到多個呼叫端，代表它確實在提供 leverage 與 locality。
+
+5.3 不要建立的接口
+------------------
+
+- 不讓 Kiosk 直接呼叫 PaddleX /ocr。
+- 不讓 OCR sidecar 回傳整張 Base64 視覺化影像給 Kiosk。
+- 不讓每個 React page 自行解析 OCR 字串。
+- 不把 raw OCR result 存入全域 CheckInState。
+- 不讓 Admin 任意傳模型 path 或 command；Admin 只能選已批准的 config profile。
+
+
+六、建議資料契約
+================
+
+6.1 Request
+-----------
+
+POST /api/document-scans
+Content-Type: multipart/form-data
+
+欄位：
+
+- documentType：passport | national_id
+- captureSide：bio_page | front | back（依 documentType 驗證）
+- image：單一 JPEG／PNG binary
+- clientRequestId：UUID（只作去重／追蹤，不含個資）
+- machineId：應由已驗證的機台憑證／server context 決定，不直接信任表單值
+
+建議限制（最終數值應由真實設備測試決定）：
+
+- 檔案 bytes 上限。
+- 解碼後最大像素數，防止 decompression bomb。
+- 最小寬高與解析度。
+- MIME、extension 與 magic bytes 必須一致。
+- 一次只收一張；若身分證需正反面，使用同一 scan session 分兩次提交。
+
+6.2 Response
+------------
+
+概念型別：
+
+DocumentScanResult {
+  scanId: string
+  documentType: "passport" | "national_id"
+  status: "accepted" | "needs_review" | "rejected"
+  identity: {
+    fullName: string | null
+    documentNumber: string | null
+    nationality: string | null
+    birthDate: string | null       // ISO YYYY-MM-DD
+    expiresAt: string | null       // 無此欄位時必須是 null，不造值
+  }
+  fields: {
+    [fieldName]: {
+      value: string | null
+      confidence: number | null
+      source: "mrz" | "visual" | "derived" | "manual"
+      validation: "valid" | "invalid" | "not_applicable" | "not_checked"
+    }
+  }
+  quality: {
+    acceptable: boolean
+    issues: Array<"blur" | "glare" | "cropped" | "low_resolution" |
+                  "wrong_side" | "unsupported_layout" | "multiple_documents">
+    orientation: 0 | 90 | 180 | 270 | null
+  }
+  validations: Array<{
+    code: string
+    passed: boolean
+  }>
+  model: {
+    pipelineVersion: string
+    modelProfile: string
+  }
+}
+
+規則：
+
+- confidence 是模型／欄位政策的信號，不是「資料為真的機率」。
+- critical field（姓名、證件號、生日、到期日）的自動接受需同時通過 confidence 與 deterministic validation。
+- response 不回傳 raw OCR、MRZ 原文、原圖、debug crop 或完整 upstream error。
+- debug artifact 只能在明確開啟、隔離、去識別且具短 TTL 的非正式環境產生。
+
+6.3 錯誤代碼
+------------
+
+現有 SCAN_FAILED／SCAN_TIMEOUT／OFFLINE 太粗。建議新增穩定 domain codes：
+
+- INVALID_IMAGE
+- UNSUPPORTED_MEDIA_TYPE
+- IMAGE_TOO_LARGE
+- LOW_RESOLUTION
+- DOCUMENT_CROPPED
+- GLARE_DETECTED
+- BLUR_DETECTED
+- WRONG_DOCUMENT_TYPE
+- WRONG_DOCUMENT_SIDE
+- UNSUPPORTED_DOCUMENT_LAYOUT
+- OCR_LOW_CONFIDENCE
+- MRZ_NOT_FOUND
+- MRZ_CHECKSUM_FAILED
+- DOCUMENT_EXPIRED
+- OCR_UNAVAILABLE
+- OCR_BUSY
+- SCAN_TIMEOUT
+
+HTTP 建議語意：400 schema 錯誤、413 bytes/pixels 過大、415 media 不支援、422 影像可解碼但不能可靠辨識、429 忙碌／限流、503 OCR 未就緒、504 逾時。Kiosk 顯示 i18n 友善訊息，不顯示 upstream stack trace。
+
+
+七、文件別辨識流程
+==================
+
+7.1 護照個資頁
+--------------
+
+建議 pipeline：
+
+1. 確認只有一個主要證件頁，且四角／個資頁大致完整。
+2. 文件方向分類與必要的 unwarping。
+3. 全頁 OCR，保留文字、信心與座標。
+4. 找出頁面底部 MRZ 區，做專用 crop 與二次辨識。
+5. 正規化 MRZ 允許字元（A-Z、0-9、<），但所有 O/0、I/1 等修正都必須可追蹤，不能靜默猜測。
+6. 依 ICAO MRZ 格式解析文件類型、發證國、姓名、護照號、國籍、出生日期、性別、到期日。
+7. 驗證各欄 check digit 與 composite check digit。
+8. 將 MRZ 結果與視覺區 OCR 的護照號、姓名、日期交叉比對。
+9. 通過品質、MRZ checksum、必填欄位與交叉比對才可 accepted；否則 needs_review 或 rejected。
+
+注意：
+
+- 通用 OCR 對 MRZ 的「<」與相似字元不一定可靠，需要真實資料集調參，必要時用 MRZ 專用 recognition model／fine-tune。
+- MRZ checksum 只驗證字串內部一致性，不證明護照是真品。
+- 不讀取電子護照晶片，也不驗證數位簽章。
+- 不把 MRZ 原文寫入 log。
+
+7.2 台灣國民身分證
+------------------
+
+開發前先決定：
+
+- 支援哪個版型／發行版本。
+- 需要正面、背面或兩面。
+- 真正送報到 API 的必要欄位。
+- 民國年日期如何轉 ISO，遇到模糊字元如何處理。
+- 「國籍」是否真的是證件可見欄位；若由已確認的 documentType 推導，source 必須標為 derived。
+
+建議 pipeline：
+
+1. 文件分類與 front/back 判斷；不接受使用者選了身分證但影像不是已支援版型。
+2. 方向、透視、裁切與品質檢查。
+3. 以 PP-OCRv6 混合中文／拉丁字元辨識全頁。
+4. 依版型 anchors 與座標映射姓名、統一編號、出生日期等最小必要欄位。
+5. 驗證統一編號格式及 checksum。
+6. 驗證日期合法性並以明確規則轉換，不允許無聲 century guessing。
+7. 比較同一欄位多個來源或正反面一致性。
+8. 未知版型、checksum 失敗或 critical field 低信心時要求重掃／人工處理。
+
+資料模型必須允許 expiresAt = null。不得為滿足舊 IdentityDocument 而填入假到期日。
+
+
+八、Kiosk、server、Admin 的具體改造流程
+=======================================
+
+8.1 Kiosk
+---------
+
+預計調整：
+
+- ScanDocumentPage 的 onScan 改傳 { documentType, image, captureSide }，或把 capture 與 recognition 組成更深的頁面模組。
+- DocumentScanner.scan 接受 image，不再是無參數。
+- 正式 defaults 使用 HttpDocumentScanner；mock 僅在 tests／明確 demo config 使用。
+- 可評估 file input 加 capture="environment"，但 kiosk 若接實體平板掃描器，應實作 ScannerCapture adapter，不綁死相機。
+- scanStatus 至少區分 validating、uploading、recognizing、needs_review、error，或用一個 operation state object 避免布林組合。
+- AI assistant 的 scan command 目前可在沒有影像時直接呼叫 handleScan；導入真實 OCR 後應改為「引導使用者選圖／放置」，不能無檔案發送。
+- 成功、重掃、回首頁、idle timeout、取消或 component unmount 時，釋放 preview URL、File reference 與 scan result。
+- ReviewIdentityPage 顯示欄位級警示與校驗狀態；是否允許手動修正 critical fields 應由產品／法遵決定。若允許，標記 source=manual 並要求再次確認。
+- 語音提示不得朗讀完整證件號或生日，避免旁人聽見。
+- 三語 i18n 補齊品質、OCR、MRZ、人工協助訊息。
+
+8.2 Express server
+------------------
+
+預計新增：
+
+- multipart parser（只用 streaming／bounded buffering 的受控設定）。
+- POST /api/document-scans route 與 zod/schema 驗證。
+- DocumentScanGateway 深模組與 PaddleOcrHttpAdapter。
+- upstream timeout、AbortSignal、bounded concurrency、rate limit、circuit breaker。
+- OCR response schema 驗證；不信任 sidecar 回傳。
+- GET /health 中分開 server liveness 與 OCR readiness。
+- GET /api/admin/ocr/status：只回版本、device、ready、queue、latency 與錯誤摘要。
+- CORS allowlist、機台認證、TLS／內網隔離。
+- structured log redaction 與 PII allowlist。
+
+不要直接把 express.json limit 調成可容納大型 Base64。Kiosk → Express 應用 multipart binary；若 Express → 官方 PaddleX Basic Serving 必須 Base64，轉換只留在私有 adapter 內，並關閉 visualize 回圖。
+
+8.3 Python OCR sidecar
+---------------------
+
+建議 repo 結構（規劃，尚未建立）：
+
+ocr-service/
+  pyproject.toml 或 requirements + lock
+  Dockerfile.cpu
+  Dockerfile.gpu                 # 只有確定 NVIDIA/CUDA 才建立
+  config/
+    passport.yaml
+    taiwan-national-id.yaml
+  src/
+    app.py                       # 小型 HTTP transport
+    recognition.py               # 對外深模組
+    paddle_engine.py             # PaddleOCR adapter
+    image_quality.py
+    extractors/
+      passport.py
+      taiwan_national_id.py
+    validators/
+      mrz.py
+      taiwan_id.py
+    contracts.py
+  tests/
+    unit/
+    contract/
+    fixtures/                    # 僅合成／核准資料，不提交真實個資
+
+sidecar 啟動時：
+
+1. 載入固定 pipeline config 與本地模型。
+2. 執行 warm-up。
+3. warm-up 成功後 readiness 才為 true。
+4. 暴露 /live 與 /ready；模型版本／checksum 可由受控 status 回傳。
+5. 設定每個 process 的最大 concurrency 與 queue 長度，超出就快速回 OCR_BUSY。
+
+8.4 Admin
+---------
+
+第一版建議只讀：
+
+- OCR ready／unavailable。
+- PaddleOCR、pipeline profile、model checksum／版本。
+- CPU/GPU device 與目前 queue。
+- p50／p95 latency、accepted／needs_review／rejected 比例。
+- 各 errorCode 次數。
+
+不要顯示影像、姓名、證件號、生日、MRZ 或 raw OCR。模型切換先用 deployment config／受控 profile，不要讓 Admin 輸入任意 filesystem path、URL 或 command。
+
+
+九、個資、安全與法遵設計
+========================
+
+9.1 資料最小化
+--------------
+
+- 只辨識報到真正需要的欄位。
+- Kiosk 不保存影像至 localStorage、IndexedDB 或 service-worker cache。
+- server／sidecar 預設只在記憶體處理，請求完成立刻釋放。
+- 若因問題分析需要暫存，必須有明確環境開關、加密、存取審計、短 TTL、刪除工作與法遵批准；正式預設關閉。
+
+9.2 傳輸與存取
+--------------
+
+- Kiosk → Express 使用 TLS；封閉式單機部署也應避免可被同網段攔截。
+- Express → OCR sidecar 僅私有 loopback／container network，不對外網發布 port。
+- Kiosk 機台用短期憑證、mTLS 或等效的 device authentication；不能只信任 machineId 字串。
+- Admin route 需獨立授權，不能與 Kiosk 公開 route 同權限。
+
+9.3 輸入安全
+--------------
+
+- 驗證 magic bytes、MIME、解碼格式、bytes、像素總數、寬高與單張限制。
+- 防 decompression bomb、畸形圖片、資源耗盡與超長處理。
+- 使用成熟影像 decoder，隔離 Python process／container 權限，read-only filesystem、非 root、限制 CPU／RAM／GPU。
+- 不允許 OCR 服務讀取任意 URL 或本機 path；只接受已驗證 bytes。
+
+9.4 日誌與監控
+--------------
+
+允許：scanId、traceId、machineId、documentType、modelProfile、outcome、errorCode、latency、資源量。
+
+禁止：原圖、Base64、OCR raw text、姓名、證件號、生日、到期日、MRZ、檔名、完整 request／response body。
+
+監控事件用 enum 與 allowlist 建立，不把 Error.message 原樣輸出到 Kiosk 或集中日誌。
+
+
+十、效能、容量與部署
+====================
+
+10.1 不先假設硬體
+------------------
+
+正式選模型前必須取得 Kiosk／server 真實硬體：CPU 型號、RAM、GPU、VRAM、OS、容器能力、同時掃描數與可接受延遲。官方 benchmark 只能用來選候選，不可取代本機 benchmark。
+
+候選策略：
+
+- CPU-only／edge：先測 PP-OCRv6 small，再比較 tiny 的速度與 critical field 正確率。
+- 有足夠 GPU：測 medium 作精度基準，再判斷 small 是否已達門檻。
+- 護照 MRZ：即使全頁用通用模型，仍可對 MRZ crop 使用專用設定／模型。
+- 不在每個 request 初始化模型；process 常駐並 warm。
+
+10.2 需要量測的指標
+-------------------
+
+- decode、preprocess、detection、recognition、extraction、validation 分段 latency。
+- end-to-end p50、p95、p99。
+- cold start、warm start、模型載入時間。
+- 每 worker RAM／VRAM、CPU、GPU utilization。
+- concurrency 1、2、4... 下的 throughput 與 queue wait。
+- accepted、needs_review、rejected、timeout、busy 比例。
+
+10.3 回壓與逾時
+----------------
+
+- Kiosk 一次只允許一個 active scan，取消／回首頁時 abort。
+- Express 設總 deadline，sidecar deadline 必須略短，保留回應與清理時間。
+- 逾時後不能讓舊結果覆蓋新 scan；現有 App 的 requestId 保護可保留並配合 AbortController。
+- OCR queue 有上限；滿載回 OCR_BUSY，不讓 RAM 無限增長。
+- 重試只針對安全且可能瞬時的 transport failure；同一低品質影像不要自動重跑多次。
+
+
+十一、測試與驗收策略
+====================
+
+11.1 測試資料治理先行
+---------------------
+
+建立經批准的 evaluation corpus：
+
+- 合成護照／MRZ、測試證件、已去識別或依法取得同意的影像。
+- 包含正向與負向：旋轉、彎曲、反光、模糊、裁切、低光、不同 DPI、壓縮、錯誤文件類型、過期文件、MRZ 字元混淆。
+- 按 document type、layout version、capture device、品質層級分層。
+- ground truth 逐欄 double-review；資料本身要版本化，但真實個資不能進一般 Git。
+
+11.2 測試層級
+-------------
+
+1. 純函式單元測試
+   - MRZ parser/check digits。
+   - 台灣身分證格式/checksum。
+   - 日期轉換與 century rule。
+   - field confidence policy。
+
+2. OCR sidecar contract tests
+   - request schema、錯誤代碼、無 raw image/text response。
+   - fake Paddle engine 驗證 extractor；真正模型只放 integration suite。
+
+3. 模型 integration evaluation
+   - 固定模型與 corpus，輸出 field exact match、character error rate、auto-accept precision、review rate、false accept。
+
+4. Express tests
+   - multipart validation、413／415／422／503／504。
+   - fake OCR adapter、timeout、invalid upstream schema、redaction。
+
+5. Kiosk tests
+   - File 真正傳入 scanner。
+   - 無檔案不能掃描；assistant scan 只引導。
+   - accepted／needs_review／rejected／timeout／cancel／idle cleanup。
+   - 三語與 accessibility。
+
+6. E2E
+   - Kiosk → Express → fake sidecar 的 deterministic CI。
+   - nightly／release job 才跑真模型 corpus，避免一般 UI test 因模型耗時不穩。
+
+7. 安全測試
+   - 畸形圖片、超大像素、錯 MIME、併發洪水、sidecar crash、敏感資料 log scan。
+
+11.3 上線 gate（需由產品與法遵確認數值）
+---------------------------------------
+
+至少要定義：
+
+- critical field exact-match target。
+- auto-accepted 結果的 precision／false-accept 上限。
+- 可接受 needs_review／rescan 比率。
+- 各證件、各設備、各品質層級的 p95 latency。
+- OCR unavailable 時的人工流程與最大恢復時間。
+- 影像與結構化個資 retention = 0 或明確 TTL 的驗證。
+- 100% 日誌抽查無 PII。
+
+這些是本專案的產品門檻，不應引用 PaddleOCR 通用 benchmark 當驗收結果。
+
+
+十二、分階段實作流程與停看點
+============================
+
+Phase 0：需求與法遵決策（開發前，必做）
+
+- 確認支援證件國家、版本、正反面、必要欄位。
+- 確認「辨識」或「驗真」的產品措辭與責任。
+- 確認 capture hardware、部署硬體、網路拓撲、個資保存政策。
+- 定義人工覆核與 OCR unavailable 流程。
+- 定義 evaluation dataset 與上線 gate。
+
+停看點：上述事項未定，不進 UI/API 大改。
+
+Phase 1：離線模型 spike
+
+- 在獨立 ocr-service 實驗環境固定 PaddleOCR 3.7.0 候選組合。
+- 先以官方 Basic Serving 或 Python API 跑 corpus。
+- 比較 PP-OCRv6 tiny／small／medium（依硬體）與預處理開關。
+- 量測全頁與 MRZ crop；確認身分證版型可抽取程度。
+- 產出 benchmark report 與 model profile。
+
+停看點：若 critical field 無法達門檻，先改善 capture、crop、專用模型或 dataset，不進 Kiosk 整合。
+
+Phase 2：OCR sidecar 深模組
+
+- 建立穩定 recognize interface。
+- 實作品質檢查、Paddle engine adapter、passport extractor、national ID extractor、validators。
+- 加 /live、/ready、warm-up、bounded queue、structured metrics。
+- Docker／lock／model checksum／SBOM。
+
+停看點：contract、privacy、resource 與真模型 evaluation 通過。
+
+Phase 3：Express gateway
+
+- multipart route、機台認證、輸入驗證、timeout、abort、rate limit。
+- PaddleOcrHttpAdapter + in-memory adapter。
+- 正規化錯誤、response schema、redacted audit、health/readiness。
+
+停看點：故障注入與 PII log scan 通過。
+
+Phase 4：Kiosk 真實掃描流程
+
+- File 傳入 DocumentScanner。
+- HttpDocumentScanner、狀態機、取消、重掃、cleanup。
+- Review field status／manual/staff flow、i18n、voice privacy。
+- 更新 tests 與 E2E。
+
+停看點：可用性測試、accessibility、錯誤恢復與 idle cleanup 通過。
+
+Phase 5：Admin 與營運
+
+- OCR 狀態／版本／device／queue／latency／error dashboard。
+- 部署 runbook、模型升級與 rollback、容量告警。
+- 不提供 PII debug UI。
+
+Phase 6：受控試點與漸進上線
+
+- shadow mode：辨識但不自動採用，與人工 ground truth 比較。
+- 小比例機台啟用 auto-accept，高風險結果仍人工。
+- 持續監測 model drift、設備差異、rescan 與 false accept。
+- 達 gate 後才擴大。
+
+
+十三、預計影響的現有檔案（非完整清單）
+====================================
+
+Kiosk：
+
+- src/features/check-in/services/types.ts
+- src/features/check-in/services/defaults.ts
+- src/features/check-in/services/mockDocumentScanner.ts
+- 新增 src/features/check-in/services/httpDocumentScanner.ts
+- src/features/check-in/flowTypes.ts
+- src/features/check-in/flowReducer.ts
+- src/pages/ScanDocumentPage/ScanDocumentPage.tsx
+- src/pages/ReviewIdentityPage/ReviewIdentityPage.tsx
+- src/app/App.tsx
+- src/i18n/types.ts、zh-Hant.ts、en.ts、ja.ts
+- 對應 unit/component/E2E tests
+
+Server：
+
+- server/src/index.ts（multipart、middleware、limits）
+- server/src/routes.ts（建議拆出 documentScanRoutes，避免 routes.ts 膨脹）
+- 新增 server/src/document-scan/ 深模組、adapter、schema 與 tests
+- server/src/types.ts（或獨立 domain contracts）
+
+Admin：
+
+- admin/src/api.ts
+- admin/src/AdminApp.tsx
+- admin/src/admin.css
+- 只新增 OCR operational status，不混入旅客資料
+
+Infra／docs：
+
+- 新增 ocr-service/
+- container compose／deployment manifest
+- env example、model manifest、third-party notices、SBOM
+- README 與 runbook
+
+
+十四、主要風險與緩解
+====================
+
+風險：把一般 OCR 誤認為結構化證件讀取。
+緩解：獨立 extractor／validator；field exact-match evaluation；不讓 raw OCR 直接進 IdentityDocument。
+
+風險：護照 MRZ 的 <、O/0、I/1 混淆造成關鍵欄位誤讀。
+緩解：MRZ crop、字元 whitelist、checksum、視覺欄位交叉比對、低信心不自動接受。
+
+風險：身分證版型／正反面未定，舊資料模型強迫 expiresAt。
+緩解：Phase 0 定 scope；stable document codes；nullable／document-specific fields；template versioning。
+
+風險：使用者選的 documentType 與影像不同。
+緩解：sidecar 文件分類／layout detection；不信任 UI 選擇。
+
+風險：反光、彎曲、裁切與低解析。
+緩解：capture guidance、quality gate、orientation/unwarping、具體重掃原因。
+
+風險：CPU 延遲或併發造成 Kiosk 卡住。
+緩解：真機 benchmark、模型分檔、warm-up、bounded queue、回壓、timeout、Admin metrics。
+
+風險：Python／Paddle／CUDA 依賴不穩。
+緩解：分離 sidecar、CPU/GPU images、固定版本與 digest、offline model cache、rollback。
+
+風險：Base64 放大 payload，或把影像塞進現有 256kb JSON。
+緩解：Kiosk → Express 用 multipart binary；Base64 僅限私有 Paddle adapter；不回視覺化影像。
+
+風險：個資出現在 console、error、metrics 或 debug artifact。
+緩解：allowlist log schema、redaction、禁止 raw body、TTL=0 預設、持續 PII log scan。
+
+風險：使用者以為 OCR 已驗證證件真偽。
+緩解：UI／文件用「讀取資料」措辭；另列 NFC、防偽、人臉與活體需求。
+
+風險：現有語音 scan command 沒有影像也會啟動掃描。
+緩解：狀態機要求 captured image；語音只打開／引導掃描頁。
+
+
+十五、開始開發前需要確認的問題
+==============================
+
+1. 身分證是只支援台灣國民身分證嗎？支援哪個版型？
+2. 身分證需要正面、背面或兩面？後端報到真正需要哪些欄位？
+3. 護照只支援一般 ICAO 個資頁，還是含其他旅行證件／居留證？
+4. Kiosk 最終使用檔案上傳、相機、平板掃描器、USB scanner 還是 TWAIN/SANE 類設備？
+5. OCR 跑在每台 Kiosk、同場域 edge server，還是資料中心？硬體規格與同時使用量？
+6. 影像可否離開 Kiosk？若可，允許的網路範圍與保存政策？
+7. 低信心時允許旅客手動改欄位，還是一定轉人工？
+8. 是否要求證件真偽、NFC 晶片、臉部比對或活體？若是，需另定供應商與模組。
+9. 上線可接受的 false accept、rescan rate、p95 latency 與人工介入率？
+10. 能否取得合法、代表真實設備與環境的 evaluation corpus？
+
+
+十六、建議的第一個開發任務（待使用者批准後才執行）
+====================================================
+
+不是先改 UI，也不是直接 npm/pip install 到根目錄。第一個任務應是：
+
+「建立隔離的 PaddleOCR 3.7.0 OCR spike，以固定的小型合成／核准資料集比較 PP-OCRv6 候選模型、文件預處理與 MRZ crop；輸出逐欄 exact-match、checksum pass、p95 latency、RAM/VRAM 及失敗案例，不接入正式 Kiosk。」
+
+這個 spike 的結果會決定：
+
+- 使用 tiny／small／medium 哪一檔。
+- CPU 是否足夠或需要 GPU。
+- 是否需要 MRZ 專用模型／fine-tune。
+- 身分證需要哪種模板／正反面策略。
+- 正式 sidecar 的 timeout、queue 與硬體規格。
+
+
+十七、官方來源（均於 2026-07-20 查證）
+=======================================
+
+1. PaddleOCR 官方 GitHub repository（功能概覽、Apache-2.0、PP-OCRv6／PaddleOCR.js）
+   https://github.com/PaddlePaddle/PaddleOCR
+
+2. 官方 Releases（3.7.0、2026-06-11、PP-OCRv6）
+   https://github.com/PaddlePaddle/PaddleOCR/releases
+
+3. 官方 Installation（inference package、optional dependency groups、推論引擎）
+   https://www.paddleocr.ai/main/en/version3.x/installation.html
+
+4. 官方 Quick Start（PaddlePaddle／Transformers engine、PP-OCRv6 CLI／Python）
+   https://www.paddleocr.ai/main/en/quick_start.html
+
+5. 官方 General OCR Pipeline（PP-OCRv6 預設、rec_texts、rec_scores、座標、REST response）
+   https://www.paddleocr.ai/latest/en/version3.x/pipeline_usage/OCR.html
+
+6. 官方 Document Image Preprocessing Pipeline（方向分類、unwarping）
+   https://paddlepaddle.github.io/PaddleOCR/main/en/version3.x/pipeline_usage/doc_preprocessor.html
+
+7. 官方 Server Deployment（PaddleX Basic／High-Stability Serving）
+   https://www.paddleocr.ai/main/en/version3.x/inference_deployment/serving/serving.html
+
+8. 官方 PaddleOCR.js Browser Deployment
+   https://www.paddleocr.ai/latest/en/version3.x/inference_deployment/cross_platform/browser.html
+
+9. 官方 PP-ChatOCRv4 Introduction／Usage（key information extraction、服務接口與安全提示）
+   https://www.paddleocr.ai/v3.0.3/en/version3.x/algorithm/PP-ChatOCRv4/PP-ChatOCRv4.html
+   https://www.paddleocr.ai/v3.6.0/en/version3.x/pipeline_usage/PP-ChatOCRv4.html
+
+10. 官方 PaddleOCR 與 PaddleX 版本對照／推論引擎說明
+    https://www.paddleocr.ai/main/en/version3.x/paddleocr_and_paddlex.html
+    https://www.paddleocr.ai/main/en/version3.x/inference_deployment/local_inference/inference_engine.html
+    https://www.paddleocr.ai/main/en/version3.x/inference_deployment/local_inference/high_performance_inference.html
+
+
+文件結論
+========
+
+此專案已具備可替換的 DocumentScanner seam，但目前 File 沒有進入 scanner，掃描資料完全是 mock。正式整合應先以資料集驗證 PaddleOCR，再新增自架 Python OCR sidecar，讓 PaddleOCR、文件預處理、護照 MRZ、台灣身分證模板、checksum 與 confidence policy 收斂在一個深模組；既有 Express 作安全 gateway，Kiosk 只接收最小、穩定、可驗證的結構化結果。
+
+在 Phase 0 的證件範圍、硬體、個資政策與驗收門檻確認前，不建議開始直接安裝或改寫 Kiosk。

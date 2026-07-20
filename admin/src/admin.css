@@ -169,6 +169,63 @@ textarea {
   line-height: 1.45;
 }
 
+.ocr-operations {
+  gap: 12px;
+}
+
+.ocr-readiness {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.ocr-readiness.ok {
+  color: var(--ok);
+  background: rgba(31, 122, 69, 0.1);
+}
+
+.ocr-readiness.bad {
+  color: var(--bad);
+  background: rgba(161, 38, 38, 0.1);
+}
+
+.ocr-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.ocr-metrics-grid > div {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(44, 36, 24, 0.025);
+}
+
+.ocr-metrics-grid span {
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+}
+
+.ocr-metrics-grid strong {
+  overflow-wrap: anywhere;
+  font-size: 0.86rem;
+}
+
+.ocr-metric-wide {
+  grid-column: span 2;
+}
+
+@media (max-width: 600px) {
+  .ocr-metric-wide {
+    grid-column: span 1;
+  }
+}
+
 .field {
   display: grid;
   gap: 6px;

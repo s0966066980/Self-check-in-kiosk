@@ -2,11 +2,22 @@ import type { KioskConfig } from "../../../config/kioskConfig";
 import type { AssistantService } from "../../assistant/types";
 import type { AuditLog } from "../../audit/auditLog";
 import type { PreferenceStorage } from "../../preferences/storage";
-import type { IdentityDocument } from "../flowTypes";
+import type { DocumentType, IdentityDocument } from "../flowTypes";
+
+export type DocumentScanInput = {
+  documentType: DocumentType;
+  captureSide: "bio_page" | "front" | "back";
+  image: File;
+  signal?: AbortSignal;
+};
 
 export type DocumentScanner = {
-  scan: () => Promise<IdentityDocument>;
+  scan: (input: DocumentScanInput) => Promise<IdentityDocument>;
 };
+
+export type RealtimeScanResult =
+  | { status: "detected" }
+  | { status: "retry"; message: string };
 
 export type CheckInService = {
   submit: (

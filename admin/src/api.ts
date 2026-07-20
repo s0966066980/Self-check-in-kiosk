@@ -31,6 +31,26 @@ export type HealthResult = {
   ollamaReachable: boolean;
   model: string;
   assistantEnabled: boolean;
+  ocrReady: boolean;
+  ocrVersion: string | null;
+  ocrModel: string | null;
+};
+
+export type OcrStatus = {
+  ready: boolean;
+  pipelineVersion?: string;
+  modelProfile?: string;
+  modelChecksum?: string | null;
+  device?: string;
+  queue?: {
+    active: number;
+    waiting: number;
+    maxConcurrency: number;
+    maxQueue: number;
+  };
+  latency?: { p50Ms: number; p95Ms: number };
+  outcomes?: { accepted: number; needsReview: number; rejected: number };
+  errors?: Record<string, number>;
 };
 
 async function parseJson<T>(res: Response): Promise<T> {
@@ -43,6 +63,10 @@ async function parseJson<T>(res: Response): Promise<T> {
 
 export async function fetchHealth(): Promise<HealthResult> {
   return parseJson(await fetch("/health"));
+}
+
+export async function fetchOcrStatus(): Promise<OcrStatus> {
+  return parseJson(await fetch("/api/admin/ocr/status"));
 }
 
 export async function fetchSettings(): Promise<AssistantSettings> {

@@ -1,0 +1,121 @@
+Self Check-in Kiosk — PaddleOCR 部署與維運 Runbook
+==================================================
+
+版本基準
+--------
+
+- PaddleOCR：3.7.0
+- PaddlePaddle CPU：3.3.1
+- PaddleX OCR runtime：3.7.2
+- Python：3.12（支援範圍 >=3.10）
+- 預設模型 profile：PP-OCRv6_medium
+- 預設 device：cpu
+- CPU 預設關閉 MKLDNN；此專案環境啟用時曾觸發 Paddle 3.3.1 oneDNN
+  ConvertPirAttribute2RuntimeAttribute 未實作錯誤。只有在目標硬體驗證通過後才設定
+  OCR_ENABLE_MKLDNN=true。
+
+本機安裝與啟動
+--------------
+
+1. 執行 npm install。
+2. 執行 npm run setup:ocr，建立 ocr-service/.venv 並安裝固定 runtime。
+3. 執行 npm run dev:all；或分別啟動 dev:ocr、dev:server、dev:kiosk、dev:admin。
+4. 首次啟動會把固定模型下載至 ocr-service/.model-cache，完成 warm-up 後 /ready
+   才回 ready=true。
+
+CPU 容器
+--------
+
+從 repo root 執行：
+
+  docker build -f ocr-service/Dockerfile.cpu -t kiosk-ocr:3.7.0 ocr-service
+
+Dockerfile 在 build 階段下載模型並執行 warm-up；production 啟動不應臨時追蹤 latest。
+發布時應：
+
+- 記錄 image digest。
+- 對 /opt/paddlex-cache 建立可重現的 checksum manifest，設定 OCR_MODEL_CHECKSUM。
+- 保存 PaddleOCR／PaddlePaddle／PaddleX license 與 THIRD_PARTY_NOTICES.txt。
+- 產生 Python 與 container SBOM。
+- runtime 使用非 root、read-only filesystem；只開放 8788 給 Express 私網。
+
+必要環境變數
+------------
+
+- OCR_BASE_URL：Express 到 sidecar，預設 http://127.0.0.1:8788。
+- OCR_DEVICE：cpu 或已驗證的 gpu device。
+- OCR_MODEL_PROFILE：只接受 PP-OCRv6_tiny、PP-OCRv6_small、PP-OCRv6_medium。
+- OCR_MODEL_CHECKSUM：部署產生的模型 cache checksum／manifest ID。
+- OCR_MAX_CONCURRENCY：單 process 同時推論數，預設 1。
+- OCR_MAX_QUEUE：等待列上限，預設 2；超出回 OCR_BUSY。
+- OCR_TIMEOUT_MS：Express upstream timeout，預設 15000 ms。
+- OCR_RATE_LIMIT_MAX／OCR_RATE_LIMIT_WINDOW_MS：每來源掃描速率，預設每分鐘 30。
+- OCR_CIRCUIT_FAILURE_THRESHOLD／OCR_CIRCUIT_RESET_MS：預設 3 次／10000 ms。
+- CORS_ORIGINS：Kiosk 與 Admin origin allowlist。
+- KIOSK_API_TOKEN／ADMIN_API_TOKEN：選配；正式環境由受信任 proxy 分別注入
+  x-kiosk-token／x-admin-token，不把 secret 編入 Vite bundle。
+
+健康檢查與營運狀態
+------------------
+
+- GET sidecar /live：process liveness。
+- GET sidecar /ready：模型 readiness，以及 PII-free queue／latency／outcome／error counters。
+- GET server /health：API liveness、Ollama reachability、OCR readiness 分開呈現。
+- GET server /api/admin/ocr/status：Admin 使用的受控 OCR 狀態。
+
+Admin 只顯示 ready、pipeline、profile、checksum、device、queue、p50／p95、結果數與
+錯誤碼次數。不得顯示原圖、檔名、姓名、證號、生日、到期日、MRZ 或 raw OCR。
+
+驗證與發布門檻
+--------------
+
+每次發布至少執行：
+
+  npm run test:all
+  npm run lint
+  npm run build:all
+  npm run e2e
+
+e2e 會啟動真實 PP-OCRv6 sidecar，使用瀏覽器即時產生的無個資合成護照，走完整
+Kiosk → Express → Python → Review 流程。另需在 nightly／release evaluation 使用
+核准且去識別的固定 corpus，記錄逐欄 exact match、MRZ／台灣身分證 checksum、
+accepted precision、needs_review rate、p50／p95、RAM／VRAM。
+
+2026-07-20 本機 CPU 實作驗證：
+
+- PP-OCRv6_medium 可完成初始化與 warm-up。
+- 1600×1000 合成護照：MRZ 抽取與 checksum 通過。
+- 1600×1000 合成台灣身分證：姓名、A123456789、民國 80/01/02 抽取與 checksum 通過。
+- 真模型 Playwright 5 條旅程通過；單次合成護照旅程約 14–21 秒（包含 UI 與流程等待），
+  這不是正式硬體容量結論。
+
+故障處理
+--------
+
+- /live 失敗：重啟 sidecar process／container。
+- /live 正常、/ready false：檢查固定模型是否完整、device 相容性與 warm-up；不要讓
+  Kiosk 直接繞過 readiness。
+- OCR_BUSY 增加：先檢查 p95 與 queue；不要盲目增加 worker，避免 RAM／VRAM 相乘。
+- OCR_UNAVAILABLE：檢查 Express circuit breaker、OCR_BASE_URL 與私網；circuit cooldown
+  後會再試探 upstream。
+- 大量 LOW_RESOLUTION／BLUR／GLARE：優先調整 Kiosk 相機、掃描床與照明。
+- MRZ_CHECKSUM 或 needs_review 增加：保留不含個資的版本／錯誤碼統計，以核准 corpus
+  重現；禁止收集 production 原圖到一般 log。
+
+升級與回滾
+----------
+
+1. 新版本使用新的 immutable image tag 與 model checksum，不覆寫現有 tag。
+2. 先在 shadow／少量機台跑固定 corpus 與真機容量測試。
+3. accepted precision、critical-field exact match、p95、資源量任一未達門檻即停止發布。
+4. 回滾 Express 的 OCR_BASE_URL／deployment 至上一個 image digest；Kiosk contract 不變。
+5. 回滾後確認 /ready、Admin checksum／profile、合成掃描與錯誤率恢復。
+
+安全邊界
+--------
+
+- Kiosk 只上傳 JPEG／PNG multipart；Express 與 sidecar 都驗證 allowlist／magic bytes。
+- 上限 10 MB、單檔、解碼後最多 4000 萬像素；sidecar 不接受 URL 或本機 path。
+- 原圖只存在 request memory，不寫檔、不回傳、不進稽核 log。
+- Express 對 sidecar response 做 zod allowlist；額外 raw 欄位會被丟棄。
+- 正式 Admin route 與 Kiosk route 使用不同 credential／proxy policy，sidecar 不對公網。

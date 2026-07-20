@@ -8,6 +8,7 @@ cd "$ROOT"
 export KIOSK_PORT="${KIOSK_PORT:-5173}"
 export ADMIN_PORT="${ADMIN_PORT:-5174}"
 export API_PORT="${API_PORT:-8787}"
+export OCR_PORT="${OCR_PORT:-8788}"
 
 cleanup() {
   # Kill children started by this script.
@@ -34,6 +35,8 @@ wait_http() {
   return 1
 }
 
+echo "[dev:public] 啟動 OCR sidecar (${OCR_PORT})…"
+npm run dev:ocr &
 echo "[dev:public] 啟動 API server (${API_PORT})…"
 PORT="${API_PORT}" npm run dev:server &
 echo "[dev:public] 啟動 Kiosk (${KIOSK_PORT}) → http://127.0.0.1:${KIOSK_PORT}"
@@ -53,6 +56,7 @@ else
   echo "[dev:public] Admin 未啟動（需要時: npm run dev:public:admin）"
 fi
 
+wait_http "OCR" "http://127.0.0.1:${OCR_PORT}/ready" '"ready":true' || true
 wait_http "Kiosk" "http://127.0.0.1:${KIOSK_PORT}/" "Self Check-in Kiosk" || true
 
 if [[ "${WITH_ADMIN:-0}" == "1" ]]; then

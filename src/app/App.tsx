@@ -10,14 +10,17 @@ import { checkInReducer } from "../features/check-in/flowReducer";
 import type {
   AccessibilitySettings,
   CheckInState,
-  IdentityDocument,
   KioskPage,
 } from "../features/check-in/flowTypes";
 import { useIdleTimeout } from "../features/check-in/hooks/useIdleTimeout";
 import { useOnlineStatus } from "../features/check-in/hooks/useOnlineStatus";
 import { defaultCheckInDependencies } from "../features/check-in/services/defaults";
 import { toFlowError } from "../features/check-in/services/errors";
-import type { CheckInDependencies } from "../features/check-in/services/types";
+import type {
+  CheckInDependencies,
+  DocumentScanInput,
+  RealtimeScanResult,
+} from "../features/check-in/services/types";
 import { getMessages, SUPPORTED_LOCALES, toHtmlLang } from "../i18n";
 import { I18nProvider, useI18n } from "../i18n/I18nContext";
 import type { Locale } from "../i18n/types";
@@ -68,10 +71,13 @@ export function App({ dependencies }: AppProps = {}) {
   const [dataIncorrectCount, setDataIncorrectCount] = useState(0);
   const isOnline = useOnlineStatus();
   const scanRequestId = useRef(0);
+  const scanAbortController = useRef<AbortController | null>(null);
   const submitRequestId = useRef(0);
   const sessionLogged = useRef(false);
 
   const goHome = useCallback(() => {
+    scanAbortController.current?.abort();
+    scanAbortController.current = null;
     deps.auditLog.append("BACK_HOME", { page: state.page });
     dispatch({ type: "BACK_HOME" });
     setDataIncorrectCount(0);
@@ -116,9 +122,7 @@ export function App({ dependencies }: AppProps = {}) {
     deps.auditLog.append("SESSION_START", { page: "welcome" });
   }, [deps.auditLog]);
 
-  const handleScan = useCallback(async (
-    selectedDocumentType?: IdentityDocument["documentType"],
-  ) => {
+  const handleScan = useCallback(async (input: DocumentScanInput) => {
     const messages = getMessages(state.locale);
 
     if (!isOnline) {
@@ -135,17 +139,21 @@ export function App({ dependencies }: AppProps = {}) {
     }
 
     const requestId = ++scanRequestId.current;
+    scanAbortController.current?.abort();
+    const controller = new AbortController();
+    scanAbortController.current = controller;
     deps.auditLog.append("SCAN_STARTED", { page: "scan" });
     dispatch({ type: "SCAN_STARTED" });
 
     try {
-      const scannedIdentity = await deps.scanner.scan();
+      const scannedIdentity = await deps.scanner.scan({
+        ...input,
+        signal: controller.signal,
+      });
       if (requestId !== scanRequestId.current) {
         return;
       }
-      const identity = selectedDocumentType
-        ? { ...scannedIdentity, documentType: selectedDocumentType }
-        : scannedIdentity;
+      const identity = scannedIdentity;
       deps.auditLog.append("SCAN_SUCCEEDED", {
         page: "scan",
         meta: { documentType: identity.documentType },
@@ -169,6 +177,54 @@ export function App({ dependencies }: AppProps = {}) {
         errorCode: flowError.code,
         errorMessage: messages.errors[flowError.code] ?? flowError.message,
       });
+    } finally {
+      if (scanAbortController.current === controller) {
+        scanAbortController.current = null;
+      }
+    }
+  }, [deps.auditLog, deps.scanner, isOnline, state.locale]);
+
+  const handleRealtimeScan = useCallback(async (
+    input: DocumentScanInput,
+  ): Promise<RealtimeScanResult> => {
+    const messages = getMessages(state.locale);
+    if (!isOnline) {
+      return { status: "retry", message: messages.errors.OFFLINE };
+    }
+
+    const requestId = ++scanRequestId.current;
+    scanAbortController.current?.abort();
+    const controller = new AbortController();
+    scanAbortController.current = controller;
+
+    try {
+      const identity = await deps.scanner.scan({
+        ...input,
+        signal: controller.signal,
+      });
+      if (requestId !== scanRequestId.current) {
+        return { status: "retry", message: messages.scan.autoDetecting };
+      }
+      deps.auditLog.append("SCAN_SUCCEEDED", {
+        page: "scan",
+        meta: { documentType: identity.documentType, mode: "realtime" },
+      });
+      dispatch({ type: "SCAN_COMPLETED", identity });
+      return { status: "detected" };
+    } catch (error) {
+      const flowError = toFlowError(
+        error,
+        "SCAN_FAILED",
+        messages.errors.SCAN_FAILED,
+      );
+      return {
+        status: "retry",
+        message: messages.errors[flowError.code] ?? flowError.message,
+      };
+    } finally {
+      if (scanAbortController.current === controller) {
+        scanAbortController.current = null;
+      }
     }
   }, [deps.auditLog, deps.scanner, isOnline, state.locale]);
 
@@ -273,7 +329,6 @@ export function App({ dependencies }: AppProps = {}) {
             dispatch({ type: "START_CHECK_IN" });
           }
           setAssistantOpen(false);
-          void handleScan();
           break;
         case "confirm":
           if (state.page === "review" && state.identity) {
@@ -295,7 +350,6 @@ export function App({ dependencies }: AppProps = {}) {
     [
       deps.auditLog,
       goHome,
-      handleScan,
       handleSubmit,
       openPage,
       state.identity,
@@ -312,6 +366,7 @@ export function App({ dependencies }: AppProps = {}) {
         goHome={goHome}
         handleAssistantCommand={handleAssistantCommand}
         handleScan={handleScan}
+        handleRealtimeScan={handleRealtimeScan}
         handleSubmit={handleSubmit}
         isOnline={isOnline}
         kioskConfig={deps.kioskConfig}
@@ -341,6 +396,13 @@ export function App({ dependencies }: AppProps = {}) {
         onConfirmIdentity={() => {
           deps.auditLog.append("IDENTITY_CONFIRMED", { page: "confirm" });
           dispatch({ type: "CONFIRM_IDENTITY" });
+        }}
+        onUpdateIdentity={(identity) => {
+          deps.auditLog.append("IDENTITY_EDITED", {
+            page: "review",
+            meta: { documentType: identity.documentType },
+          });
+          dispatch({ type: "UPDATE_IDENTITY", identity });
         }}
         onHelpTopic={(topicId) => {
           deps.auditLog.append("HELP_TOPIC_OPENED", {
@@ -375,9 +437,8 @@ type AppContentProps = {
   state: CheckInState;
   isOnline: boolean;
   goHome: () => void;
-  handleScan: (
-    documentType?: IdentityDocument["documentType"],
-  ) => Promise<void>;
+  handleScan: (input: DocumentScanInput) => Promise<void>;
+  handleRealtimeScan: (input: DocumentScanInput) => Promise<RealtimeScanResult>;
   handleSubmit: () => Promise<void>;
   handleAssistantCommand: (command: AssistantCommand, reply?: string) => void;
   completeCountdownSeconds: number;
@@ -396,6 +457,7 @@ type AppContentProps = {
   onDataIncorrect: () => void;
   dataIncorrectCount: number;
   onConfirmIdentity: () => void;
+  onUpdateIdentity: (identity: NonNullable<CheckInState["identity"]>) => void;
   onHelpTopic: (topicId: string) => void;
   onStaffAssist: () => void;
 };
@@ -405,6 +467,7 @@ function AppContent({
   isOnline,
   goHome,
   handleScan,
+  handleRealtimeScan,
   handleSubmit,
   handleAssistantCommand,
   completeCountdownSeconds,
@@ -421,6 +484,7 @@ function AppContent({
   onDataIncorrect,
   dataIncorrectCount,
   onConfirmIdentity,
+  onUpdateIdentity,
   onHelpTopic,
   onStaffAssist,
 }: AppContentProps) {
@@ -564,9 +628,10 @@ function AppContent({
           errorMessage={resolvedErrorMessage}
           isOnline={isOnline}
           onCancel={goHome}
-          onScan={(documentType) => {
-            void handleScan(documentType);
+          onScan={(input) => {
+            void handleScan(input);
           }}
+          onDetectFrame={handleRealtimeScan}
           onVoiceHint={announceVoiceHint}
           scanStatus={state.scanStatus}
         />
@@ -582,6 +647,7 @@ function AppContent({
           onHome={goHome}
           onRescan={onRescan}
           onStaffAssist={onStaffAssist}
+          onUpdateIdentity={onUpdateIdentity}
           onVoiceHint={announceVoiceHint}
         />
       );

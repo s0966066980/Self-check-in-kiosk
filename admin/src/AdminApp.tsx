@@ -4,6 +4,7 @@ import {
   Loader2,
   RefreshCw,
   Save,
+  ScanLine,
   Server,
   Sparkles,
   Wifi,
@@ -13,6 +14,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   fetchHealth,
   fetchOllamaModels,
+  fetchOcrStatus,
   fetchSettings,
   formatBytes,
   saveSettings,
@@ -21,6 +23,7 @@ import {
   type HealthResult,
   type InterpretResult,
   type OllamaModelInfo,
+  type OcrStatus,
 } from "./api";
 
 const PAGES = [
@@ -73,6 +76,7 @@ export function AdminApp() {
   const [savedForm, setSavedForm] = useState<FormState | null>(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthResult | null>(null);
+  const [ocrStatus, setOcrStatus] = useState<OcrStatus | null>(null);
   const [models, setModels] = useState<OllamaModelInfo[]>([]);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,15 +95,17 @@ export function AdminApp() {
     setLoading(true);
     setError(null);
     try {
-      const [settings, healthResult] = await Promise.all([
+      const [settings, healthResult, ocrStatusResult] = await Promise.all([
         fetchSettings(),
         fetchHealth().catch(() => null),
+        fetchOcrStatus().catch(() => null),
       ]);
       const nextForm = toForm(settings);
       setForm(nextForm);
       setSavedForm(nextForm);
       setSavedAt(settings.updatedAt);
       setHealth(healthResult);
+      setOcrStatus(ocrStatusResult);
 
       try {
         const listed = await fetchOllamaModels(settings.ollamaBaseUrl);
@@ -125,10 +131,14 @@ export function AdminApp() {
     setRefreshing(true);
     setModelsError(null);
     try {
-      const listed = await fetchOllamaModels(form.ollamaBaseUrl);
+      const [listed, healthResult, ocrStatusResult] = await Promise.all([
+        fetchOllamaModels(form.ollamaBaseUrl),
+        fetchHealth().catch(() => null),
+        fetchOcrStatus().catch(() => null),
+      ]);
       setModels(listed.models);
-      const healthResult = await fetchHealth().catch(() => null);
       setHealth(healthResult);
+      setOcrStatus(ocrStatusResult);
       setMessage(`已重新載入 ${listed.models.length} 個模型`);
     } catch (e) {
       setModels([]);
@@ -237,6 +247,17 @@ export function AdminApp() {
               <span>{health?.ollamaReachable ? "可達" : "離線／無法連線"}</span>
             </div>
           </div>
+          <div className={`status-card ${ocrStatus?.ready ? "ok" : "bad"}`}>
+            <ScanLine size={18} />
+            <div>
+              <strong>PaddleOCR</strong>
+              <span>{ocrStatus?.ready ? "模型就緒" : "未就緒／無法連線"}</span>
+              <span className="status-sub">
+                {ocrStatus?.modelProfile ?? health?.ocrModel ?? "—"}
+                {ocrStatus?.device ? ` · ${ocrStatus.device}` : ""}
+              </span>
+            </div>
+          </div>
           <div className={`status-card ${form.enabled ? "ok" : "muted"}`}>
             <Sparkles size={18} />
             <div>
@@ -275,6 +296,67 @@ export function AdminApp() {
           請改選 chat 模型（例如 qwen3.5:4b）。
         </div>
       ) : null}
+
+      <section className="panel ocr-operations" aria-labelledby="ocr-operations-title">
+        <header className="panel-header">
+          <h2 id="ocr-operations-title">OCR 營運狀態</h2>
+          <span className={`ocr-readiness ${ocrStatus?.ready ? "ok" : "bad"}`}>
+            {ocrStatus?.ready ? "READY" : "UNAVAILABLE"}
+          </span>
+        </header>
+        <div className="ocr-metrics-grid">
+          <div>
+            <span>Pipeline</span>
+            <strong>{ocrStatus?.pipelineVersion ?? "—"}</strong>
+          </div>
+          <div>
+            <span>模型 profile</span>
+            <strong>{ocrStatus?.modelProfile ?? "—"}</strong>
+          </div>
+          <div>
+            <span>Device</span>
+            <strong>{ocrStatus?.device ?? "—"}</strong>
+          </div>
+          <div>
+            <span>Queue</span>
+            <strong>
+              {ocrStatus?.queue
+                ? `${ocrStatus.queue.active} active · ${ocrStatus.queue.waiting}/${ocrStatus.queue.maxQueue} waiting`
+                : "—"}
+            </strong>
+          </div>
+          <div>
+            <span>Latency</span>
+            <strong>
+              {ocrStatus?.latency
+                ? `p50 ${ocrStatus.latency.p50Ms} ms · p95 ${ocrStatus.latency.p95Ms} ms`
+                : "—"}
+            </strong>
+          </div>
+          <div>
+            <span>Outcomes</span>
+            <strong>
+              {ocrStatus?.outcomes
+                ? `接受 ${ocrStatus.outcomes.accepted} · 複核 ${ocrStatus.outcomes.needsReview} · 拒絕 ${ocrStatus.outcomes.rejected}`
+                : "—"}
+            </strong>
+          </div>
+          <div className="ocr-metric-wide">
+            <span>模型 checksum</span>
+            <strong>{ocrStatus?.modelChecksum ?? "未設定"}</strong>
+          </div>
+          <div className="ocr-metric-wide">
+            <span>錯誤摘要</span>
+            <strong>
+              {ocrStatus?.errors && Object.keys(ocrStatus.errors).length > 0
+                ? Object.entries(ocrStatus.errors)
+                    .map(([code, count]) => `${code}: ${count}`)
+                    .join(" · ")
+                : "無"}
+            </strong>
+          </div>
+        </div>
+      </section>
 
       <div className="admin-grid">
         <section className="panel">

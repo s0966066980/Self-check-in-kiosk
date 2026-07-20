@@ -10,10 +10,10 @@ import {
 } from "../../preferences/storage";
 import { mockConfirmationCode, mockIdentityDocument } from "../mockData";
 import { defaultCheckInService } from "./mockCheckInService";
-import { defaultDocumentScanner } from "./mockDocumentScanner";
+import { defaultDocumentScanner } from "./httpDocumentScanner";
 import type { CheckInDependencies } from "./types";
 
-/** 正式 mock 預設：掃描／送出約 5s，讓語音提示有時間唸完 */
+/** 正式預設：真實 OCR 掃描；報到送出仍為 mock。 */
 export const defaultCheckInDependencies: CheckInDependencies = {
   scanner: defaultDocumentScanner,
   checkInService: defaultCheckInService,
@@ -32,7 +32,10 @@ export function createTestCheckInDependencies(
   const kioskConfig = overrides.kioskConfig ?? defaultKioskConfig;
   return {
     scanner: {
-      scan: async () => mockIdentityDocument,
+      scan: async (input) => ({
+        ...mockIdentityDocument,
+        documentType: input.documentType,
+      }),
     },
     checkInService: {
       submit: async () => ({ confirmationCode: mockConfirmationCode }),

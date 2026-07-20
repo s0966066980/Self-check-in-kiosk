@@ -66,6 +66,28 @@ export type Messages = {
     passportPlacementInstruction: string;
     confirmPlacement: string;
     closePlacement: string;
+    chooseCaptureMethod: string;
+    uploadMethod: string;
+    uploadMethodHint: string;
+    cameraMethod: string;
+    cameraMethodHint: string;
+    cameraOpening: string;
+    cameraReady: string;
+    cameraHint: string;
+    cameraPreviewLabel: string;
+    cameraSecureContextRequired: string;
+    cameraUnavailable: string;
+    cameraPermissionDenied: string;
+    cameraNotReady: string;
+    capturePhoto: string;
+    retryCamera: string;
+    backToMethods: string;
+    autoDetecting: string;
+    autoDetectingHint: string;
+    autoAnalyzing: string;
+    autoAnalyzingHint: string;
+    autoDetected: string;
+    autoDetectedHint: string;
   };
   review: {
     eyebrow: string;
@@ -75,6 +97,12 @@ export type Messages = {
     confirm: string;
     rescan: string;
     dataIncorrect: string;
+    edit: string;
+    editDescription: string;
+    saveChanges: string;
+    cancelEdit: string;
+    requiredField: string;
+    changesSaved: string;
     placementTitle: string;
     placementSubtitle: string;
     placementSteps: {
@@ -90,6 +118,10 @@ export type Messages = {
     staffNotifiedTitle: string;
     staffNotifiedBody: string;
     staffNotifiedHint: string;
+    verificationNeedsReview: string;
+    confidenceValid: string;
+    confidenceNeedsReview: string;
+    notApplicable: string;
     fields: {
       fullName: string;
       documentType: string;

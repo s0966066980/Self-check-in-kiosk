@@ -1,0 +1,5 @@
+PaddleOCR 3.7.0 and PaddlePaddle 3.3.1 are used under the Apache License 2.0.
+PaddleX 3.7.2 is used as PaddleOCR's supported pipeline runtime.
+
+Production release packaging must retain the upstream license and notice files and
+produce an SBOM for the complete resolved Python and container dependency set.

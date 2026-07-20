@@ -260,6 +260,9 @@ async function main() {
       ...local.lines,
       "ngrok 面板 : http://127.0.0.1:4040",
       "",
+      url.startsWith("https://")
+        ? "相機掃描: 請使用上方 HTTPS 外網網址（或本機 localhost）"
+        : "⚠ 相機掃描需要 HTTPS；目前公開網址不是安全來源",
       "提示: 免費版 ngrok 首次連線可能出現警告頁，按 Visit Site 即可",
       "提示: Admin 僅本機／內網；外網隧道指向 Kiosk",
       ...local.warnings.map((w) => `⚠ ${w}`),

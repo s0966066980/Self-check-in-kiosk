@@ -97,6 +97,24 @@ describe("checkInReducer", () => {
     });
   });
 
+  it("updates manually corrected identity while staying on review", () => {
+    const reviewState = {
+      ...initialCheckInState,
+      page: "review" as const,
+      activeStep: "review" as const,
+      identity: mockIdentityDocument,
+    };
+    const corrected = { ...mockIdentityDocument, fullName: "王小明" };
+
+    const next = checkInReducer(reviewState, {
+      type: "UPDATE_IDENTITY",
+      identity: corrected,
+    });
+
+    expect(next.page).toBe("review");
+    expect(next.identity).toEqual(corrected);
+  });
+
   it("ignores CONFIRM_IDENTITY and COMPLETE_CHECK_IN without identity", () => {
     const scanState = checkInReducer(initialCheckInState, { type: "START_CHECK_IN" });
 

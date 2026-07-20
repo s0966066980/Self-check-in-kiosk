@@ -19,6 +19,7 @@ function renderReview(
         onConfirm={vi.fn()}
         onDataIncorrect={vi.fn()}
         onRescan={vi.fn()}
+        onUpdateIdentity={vi.fn()}
         {...props}
       />
     </I18nProvider>,
@@ -42,6 +43,7 @@ describe("ReviewIdentityPage", () => {
           onConfirm={vi.fn()}
           onDataIncorrect={vi.fn()}
           onRescan={onRescan}
+          onUpdateIdentity={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -58,6 +60,66 @@ describe("ReviewIdentityPage", () => {
     expect(screen.getByRole("button", { name: "資料正確" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "資料不正確" })).toBeInTheDocument();
     expect(screen.queryByText("護照／證件正確放置方式")).not.toBeInTheDocument();
+  });
+
+  it("allows scanned identity fields to be corrected and saved", async () => {
+    const user = userEvent.setup();
+    const onUpdateIdentity = vi.fn();
+    renderReview({ onUpdateIdentity });
+
+    await user.click(screen.getByRole("button", { name: "修改資料" }));
+    const nameInput = screen.getByLabelText("姓名 *");
+    await user.clear(nameInput);
+    await user.type(nameInput, "王小明");
+    await user.click(screen.getByRole("button", { name: "儲存修改" }));
+
+    expect(onUpdateIdentity).toHaveBeenCalledWith(expect.objectContaining({
+      fullName: "王小明",
+      fields: expect.objectContaining({
+        fullName: expect.objectContaining({
+          confidence: null,
+          source: "manual",
+          validation: "valid",
+          value: "王小明",
+        }),
+      }),
+    }));
+    expect(screen.getByRole("status")).toHaveTextContent("資料已更新");
+  });
+
+  it("keeps edit mode open when a required field is blank", async () => {
+    const user = userEvent.setup();
+    const onUpdateIdentity = vi.fn();
+    renderReview({ onUpdateIdentity });
+
+    await user.click(screen.getByRole("button", { name: "修改資料" }));
+    await user.clear(screen.getByLabelText("姓名 *"));
+    await user.click(screen.getByRole("button", { name: "儲存修改" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("此欄位為必填");
+    expect(onUpdateIdentity).not.toHaveBeenCalled();
+  });
+
+  it("shows field-level confidence when OCR requires review", () => {
+    renderReview({
+      identity: {
+        ...mockIdentityDocument,
+        expiresAt: null,
+        verificationStatus: "needs_review",
+        fields: {
+          documentNumber: {
+            value: mockIdentityDocument.documentNumber,
+            confidence: 0.71,
+            source: "visual",
+            validation: "invalid",
+          },
+        },
+      },
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("部分欄位需要仔細確認");
+    expect(screen.getByText("71% · 需要確認")).toBeInTheDocument();
+    expect(screen.getByText("—")).toBeInTheDocument();
   });
 
   it("returns to scan when data is marked incorrect under threshold", async () => {
