@@ -21,6 +21,8 @@ export type InterpretResult = {
   reply: string;
   source: "ollama" | "fallback";
   model: string | null;
+  requestedModel?: string | null;
+  error?: string | null;
 };
 
 export type HealthResult = {
@@ -77,6 +79,18 @@ export async function testInterpret(input: {
   transcript: string;
   locale: string;
   page: string;
+  /** Draft form settings (not persisted); server merges over saved settings. */
+  settings?: Partial<
+    Pick<
+      AssistantSettings,
+      | "enabled"
+      | "ollamaBaseUrl"
+      | "model"
+      | "temperature"
+      | "numPredict"
+      | "systemPrompt"
+    >
+  >;
 }): Promise<InterpretResult> {
   return parseJson(
     await fetch("/api/admin/assistant/test", {

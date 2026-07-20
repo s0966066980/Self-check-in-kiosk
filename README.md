@@ -108,6 +108,22 @@ npm run dev:admin
 | Admin | http://localhost:5174 |
 | API | http://localhost:8787 |
 
+### 外網（ngrok）
+
+一鍵啟動本機服務並在 terminal 顯示公開網址：
+
+```bash
+npm run dev:public
+# 若也要 Admin：
+npm run dev:public:admin
+```
+
+若服務已在跑，只印出目前外網網址：
+
+```bash
+npm run public-url
+```
+
 開發時 Vite 會把 `/api`、`/health` proxy 到 `8787`，因此 kiosk／admin 不必改 CORS。
 
 正式建置：

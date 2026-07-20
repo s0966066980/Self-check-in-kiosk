@@ -46,7 +46,12 @@ export type InterpretResponse = {
   command: AssistantCommand;
   reply: string;
   source: "ollama" | "fallback";
+  /** Model actually used by Ollama (null when fallback / disabled). */
   model: string | null;
+  /** Model name from settings that was requested for this call. */
+  requestedModel?: string | null;
+  /** Present when source is fallback because Ollama failed or was skipped. */
+  error?: string | null;
 };
 
 export type PublicRuntimeConfig = {

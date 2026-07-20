@@ -53,8 +53,24 @@ function toForm(settings: AssistantSettings): FormState {
   };
 }
 
+function isLikelyEmbedModel(name: string): boolean {
+  return /embed|nomic-embed|bge-|e5-|minilm/i.test(name);
+}
+
+function formFingerprint(form: FormState): string {
+  return JSON.stringify({
+    enabled: form.enabled,
+    ollamaBaseUrl: form.ollamaBaseUrl,
+    model: form.model,
+    temperature: form.temperature,
+    numPredict: form.numPredict,
+    systemPrompt: form.systemPrompt,
+  });
+}
+
 export function AdminApp() {
   const [form, setForm] = useState<FormState | null>(null);
+  const [savedForm, setSavedForm] = useState<FormState | null>(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthResult | null>(null);
   const [models, setModels] = useState<OllamaModelInfo[]>([]);
@@ -79,7 +95,9 @@ export function AdminApp() {
         fetchSettings(),
         fetchHealth().catch(() => null),
       ]);
-      setForm(toForm(settings));
+      const nextForm = toForm(settings);
+      setForm(nextForm);
+      setSavedForm(nextForm);
       setSavedAt(settings.updatedAt);
       setHealth(healthResult);
 
@@ -127,9 +145,13 @@ export function AdminApp() {
     setError(null);
     try {
       const saved = await saveSettings(form);
-      setForm(toForm(saved));
+      const nextForm = toForm(saved);
+      setForm(nextForm);
+      setSavedForm(nextForm);
       setSavedAt(saved.updatedAt);
-      setMessage("設定已儲存。Kiosk 下次請求會使用新模型。");
+      setMessage(
+        `設定已儲存（模型：${saved.model}）。Kiosk 下次 interpret 會使用此模型。`,
+      );
       const healthResult = await fetchHealth().catch(() => null);
       setHealth(healthResult);
     } catch (e) {
@@ -140,16 +162,30 @@ export function AdminApp() {
   };
 
   const handleTest = async () => {
+    if (!form) return;
     setTesting(true);
     setTestResult(null);
     setError(null);
     try {
+      // Use form draft so switching model + Test works without Save first.
+      // Kiosk still only reads persisted settings until you click Save.
       const result = await testInterpret({
         transcript: testText,
         locale: testLocale,
         page: testPage,
+        settings: {
+          enabled: form.enabled,
+          ollamaBaseUrl: form.ollamaBaseUrl,
+          model: form.model,
+          temperature: form.temperature,
+          numPredict: form.numPredict,
+          systemPrompt: form.systemPrompt,
+        },
       });
       setTestResult(result);
+      if (result.source === "fallback" && result.error) {
+        setMessage(null);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -168,6 +204,10 @@ export function AdminApp() {
   }
 
   const modelInList = models.some((m) => m.name === form.model);
+  const dirty =
+    savedForm !== null && formFingerprint(form) !== formFingerprint(savedForm);
+  const embedWarning = isLikelyEmbedModel(form.model);
+  const savedModel = savedForm?.model ?? health?.model ?? "—";
 
   return (
     <div className="admin-shell">
@@ -201,12 +241,23 @@ export function AdminApp() {
             <Sparkles size={18} />
             <div>
               <strong>助理</strong>
-              <span>{form.enabled ? `啟用 · ${form.model}` : "已停用（僅關鍵字 fallback）"}</span>
+              <span>
+                {form.enabled
+                  ? `表單：${form.model}${dirty ? "（未儲存）" : ""}`
+                  : "已停用（僅關鍵字 fallback）"}
+              </span>
+              <span className="status-sub">Kiosk 實際：{savedModel}</span>
             </div>
           </div>
         </div>
       </header>
 
+      {dirty ? (
+        <div className="banner warn" role="status">
+          表單有未儲存變更。右側「測試」會用表單草稿；Kiosk 仍使用已儲存模型「
+          {savedModel}」。請按「儲存設定」才會套用到 Kiosk。
+        </div>
+      ) : null}
       {message ? (
         <div className="banner success" role="status">
           <CheckCircle2 size={18} />
@@ -216,6 +267,12 @@ export function AdminApp() {
       {error ? (
         <div className="banner error" role="alert">
           {error}
+        </div>
+      ) : null}
+      {embedWarning ? (
+        <div className="banner error" role="alert">
+          「{form.model}」看起來是 embedding 模型，無法做聊天解讀，會一律 fallback。
+          請改選 chat 模型（例如 qwen3.5:4b）。
         </div>
       ) : null}
 
@@ -350,7 +407,9 @@ export function AdminApp() {
             <h2>測試解讀</h2>
           </header>
           <p className="panel-lead">
-            模擬 kiosk 送出語音轉文字結果，驗證目前設定下的 command 與朗讀回覆。
+            模擬 kiosk 送出語音轉文字結果。測試會使用<strong>左側表單草稿</strong>
+            （不必先儲存）；要讓 Kiosk 旅客端生效仍需「儲存設定」。
+            若 source 顯示 fallback，代表 Ollama 失敗，回覆是關鍵字模板，不是模型輸出。
           </p>
 
           <label className="field">
@@ -397,19 +456,36 @@ export function AdminApp() {
           </button>
 
           {testResult ? (
-            <div className="test-result">
+            <div
+              className={`test-result ${
+                testResult.source === "fallback" ? "test-result-fallback" : ""
+              }`}
+            >
               <div className="result-row">
                 <span>command</span>
                 <code>{testResult.command}</code>
               </div>
               <div className="result-row">
                 <span>source</span>
-                <code>{testResult.source}</code>
+                <code>
+                  {testResult.source}
+                  {testResult.source === "ollama" ? " ← 真的打到 Ollama" : " ← 關鍵字備援"}
+                </code>
               </div>
               <div className="result-row">
-                <span>model</span>
-                <code>{testResult.model ?? "—"}</code>
+                <span>requested</span>
+                <code>{testResult.requestedModel ?? form.model}</code>
               </div>
+              <div className="result-row">
+                <span>used model</span>
+                <code>{testResult.model ?? "—（fallback 無模型）"}</code>
+              </div>
+              {testResult.error ? (
+                <div className="result-row error-text">
+                  <span>error</span>
+                  <code>{testResult.error}</code>
+                </div>
+              ) : null}
               <div className="result-reply">
                 <span>reply（朗讀）</span>
                 <p>{testResult.reply}</p>
@@ -429,7 +505,10 @@ export function AdminApp() {
                       type="button"
                       onClick={() => setForm({ ...form, model: m.name })}
                     >
-                      <strong>{m.name}</strong>
+                      <strong>
+                        {m.name}
+                        {isLikelyEmbedModel(m.name) ? " · embed（不可用）" : ""}
+                      </strong>
                       <span>
                         {m.parameterSize ?? m.family ?? "model"} · {formatBytes(m.size)}
                       </span>

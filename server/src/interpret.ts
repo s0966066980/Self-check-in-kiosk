@@ -73,33 +73,41 @@ function extractJsonObject(text: string): unknown {
 
 export function fallbackInterpret(
   request: InterpretRequest,
+  extras: {
+    requestedModel?: string | null;
+    error?: string | null;
+  } = {},
 ): InterpretResponse {
   const text = request.transcript.trim();
+  const base = {
+    source: "fallback" as const,
+    model: null,
+    requestedModel: extras.requestedModel ?? null,
+    error: extras.error ?? null,
+  };
+
   if (!text) {
     return {
+      ...base,
       command: "none",
       reply: "我沒有聽清楚，請再說一次，或點選畫面上的指令。",
-      source: "fallback",
-      model: null,
     };
   }
 
   for (const entry of FALLBACK_PATTERNS) {
     if (entry.patterns.some((p) => p.test(text))) {
       return {
+        ...base,
         command: entry.command,
         reply: replyForCommand(entry.command, request.locale),
-        source: "fallback",
-        model: null,
       };
     }
   }
 
   return {
+    ...base,
     command: "none",
     reply: "目前無法辨識這個指令。您可以說「開始報到」、「掃描」或「返回首頁」。",
-    source: "fallback",
-    model: null,
   };
 }
 
@@ -136,8 +144,13 @@ export async function interpretWithOllama(
   settings: AssistantSettings,
   request: InterpretRequest,
 ): Promise<InterpretResponse> {
+  const requestedModel = settings.model;
+
   if (!settings.enabled) {
-    return fallbackInterpret(request);
+    return fallbackInterpret(request, {
+      requestedModel,
+      error: "assistant_disabled",
+    });
   }
 
   const userContent = [
@@ -174,8 +187,17 @@ export async function interpretWithOllama(
       reply,
       source: "ollama",
       model: result.model,
+      requestedModel,
+      error: null,
     };
-  } catch {
-    return fallbackInterpret(request);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(
+      `[interpret] Ollama failed model=${requestedModel}: ${message}`,
+    );
+    return fallbackInterpret(request, {
+      requestedModel,
+      error: message,
+    });
   }
 }

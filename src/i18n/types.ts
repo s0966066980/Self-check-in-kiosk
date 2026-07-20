@@ -46,6 +46,26 @@ export type Messages = {
     scanningAction: string;
     retry: string;
     cancel: string;
+    documentTypeLabel: string;
+    idCard: string;
+    passport: string;
+    uploadLabel: string;
+    uploadHint: string;
+    replaceImage: string;
+    selectedFile: string;
+    startScan: string;
+    preparing: string;
+    preparingHint: string;
+    placementTitle: string;
+    placementDescription: string;
+    idPlacementDescription: string;
+    passportPlacementDescription: string;
+    placementSurface: string;
+    placementInstruction: string;
+    idPlacementInstruction: string;
+    passportPlacementInstruction: string;
+    confirmPlacement: string;
+    closePlacement: string;
   };
   review: {
     eyebrow: string;
@@ -54,6 +74,22 @@ export type Messages = {
     missing: string;
     confirm: string;
     rescan: string;
+    dataIncorrect: string;
+    placementTitle: string;
+    placementSubtitle: string;
+    placementSteps: {
+      flat: string;
+      light: string;
+      still: string;
+    };
+    needHelpEyebrow: string;
+    needHelpTitle: string;
+    needHelpBody: string;
+    notifyStaff: string;
+    tryRescanAgain: string;
+    staffNotifiedTitle: string;
+    staffNotifiedBody: string;
+    staffNotifiedHint: string;
     fields: {
       fullName: string;
       documentType: string;

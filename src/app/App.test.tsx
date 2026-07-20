@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestCheckInDependencies } from "../features/check-in/services/defaults";
@@ -15,9 +15,51 @@ function renderApp(
   );
 }
 
+function mockSpeechSynthesis() {
+  class MockSpeechSynthesisUtterance {
+    lang = "";
+
+    constructor(public text: string) {}
+  }
+
+  const speak = vi.fn();
+  vi.stubGlobal("SpeechSynthesisUtterance", MockSpeechSynthesisUtterance);
+  vi.stubGlobal("speechSynthesis", {
+    cancel: vi.fn(),
+    speak,
+  });
+  return speak;
+}
+
+async function uploadAndScan(documentType: "身分證" | "護照" = "身分證") {
+  vi.useFakeTimers();
+  fireEvent.click(
+    screen.getByRole("radio", {
+      name: documentType === "身分證" ? "中華民國身分證" : "護照",
+    }),
+  );
+  const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]');
+  expect(fileInput).not.toBeNull();
+  fireEvent.change(fileInput!, {
+    target: {
+      files: [new File(["identity"], "identity.png", { type: "image/png" })],
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /開始掃描|重新掃描/ }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_000);
+  });
+  fireEvent.click(screen.getByRole("button", { name: /已正確放置/ }));
+  await act(async () => {
+    await vi.runOnlyPendingTimersAsync();
+  });
+  vi.useRealTimers();
+}
+
 describe("self check-in kiosk flow", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -50,9 +92,12 @@ describe("self check-in kiosk flow", () => {
     await user.click(screen.getByRole("button", { name: "開始報到" }));
     expect(screen.getByRole("heading", { name: "掃描證件" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "掃描" }));
+    await uploadAndScan();
     expect(await screen.findByRole("heading", { name: "確認資料" })).toBeInTheDocument();
     expect(screen.getByText("CHEN YU-LIN")).toBeInTheDocument();
+    expect(
+      within(screen.getByText("證件類型").closest("div")!).getByText("身分證"),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "資料正確" }));
     expect(screen.getByRole("heading", { name: "報到確認" })).toBeInTheDocument();
@@ -60,6 +105,19 @@ describe("self check-in kiosk flow", () => {
     await user.click(screen.getByRole("button", { name: "確認報到" }));
     expect(await screen.findByRole("heading", { name: "完成報到" })).toBeInTheDocument();
     expect(screen.getByText("報到編號 KIOSK-20260708")).toBeInTheDocument();
+  });
+
+  it("shows passport in step 3 when passport was selected in step 2", async () => {
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(screen.getByRole("button", { name: "開始報到" }));
+    await uploadAndScan("護照");
+    await screen.findByRole("heading", { name: "確認資料" });
+
+    expect(
+      within(screen.getByText("證件類型").closest("div")!).getByText("護照"),
+    ).toBeInTheDocument();
   });
 
   it("opens utility pages from the welcome screen and returns home", async () => {
@@ -87,9 +145,9 @@ describe("self check-in kiosk flow", () => {
     expect(screen.getByRole("heading", { name: "自助報到" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "開始報到" }));
-    await user.click(screen.getByRole("button", { name: "掃描" }));
+    await uploadAndScan();
     await screen.findByRole("heading", { name: "確認資料" });
-    await user.click(screen.getByRole("button", { name: "重新掃描" }));
+    await user.click(screen.getByRole("button", { name: "資料不正確" }));
     expect(screen.getByRole("heading", { name: "掃描證件" })).toBeInTheDocument();
   });
 
@@ -98,7 +156,7 @@ describe("self check-in kiosk flow", () => {
     renderApp();
 
     await user.click(screen.getByRole("button", { name: "開始報到" }));
-    await user.click(screen.getByRole("button", { name: "掃描" }));
+    await uploadAndScan();
     await screen.findByRole("heading", { name: "確認資料" });
     await user.click(screen.getByRole("button", { name: "資料正確" }));
     await user.click(screen.getByRole("button", { name: "確認報到" }));
@@ -113,7 +171,7 @@ describe("self check-in kiosk flow", () => {
     renderApp();
 
     await user.click(screen.getByRole("button", { name: "開始報到" }));
-    await user.click(screen.getByRole("button", { name: "掃描" }));
+    await uploadAndScan();
     await screen.findByRole("heading", { name: "確認資料" });
     await user.click(screen.getByRole("button", { name: "資料正確" }));
 
@@ -133,7 +191,7 @@ describe("self check-in kiosk flow", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "開始報到" }));
-    await user.click(screen.getByRole("button", { name: "掃描" }));
+    await uploadAndScan();
 
     expect(await screen.findByText("掃描失敗")).toBeInTheDocument();
     expect(
@@ -141,7 +199,7 @@ describe("self check-in kiosk flow", () => {
     ).toBeInTheDocument();
 
     shouldFail = false;
-    await user.click(screen.getByRole("button", { name: "重新掃描" }));
+    await uploadAndScan();
     expect(await screen.findByRole("heading", { name: "確認資料" })).toBeInTheDocument();
   });
 
@@ -152,7 +210,7 @@ describe("self check-in kiosk flow", () => {
     renderApp();
 
     await user.click(screen.getByRole("button", { name: "開始報到" }));
-    await user.click(screen.getByRole("button", { name: "掃描" }));
+    await uploadAndScan();
     await screen.findByRole("heading", { name: "確認資料" });
     await user.click(screen.getByRole("button", { name: "資料正確" }));
 
@@ -187,7 +245,7 @@ describe("self check-in kiosk flow", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "開始報到" }));
-    await user.click(screen.getByRole("button", { name: "掃描" }));
+    await uploadAndScan();
     await screen.findByRole("heading", { name: "確認資料" });
     await user.click(screen.getByRole("button", { name: "資料正確" }));
     await user.click(screen.getByRole("button", { name: "確認報到" }));
@@ -253,12 +311,47 @@ describe("self check-in kiosk flow", () => {
     expect(document.documentElement).toHaveAttribute("data-large-text", "true");
   });
 
+  it("speaks every page and important in-page guidance when voice hints are enabled", async () => {
+    const speak = mockSpeechSynthesis();
+    const spokenTexts = () =>
+      speak.mock.calls.map(
+        ([utterance]) => (utterance as { text: string }).text,
+      );
+    const user = userEvent.setup();
+    renderApp();
+
+    await user.click(screen.getByRole("button", { name: "無障礙" }));
+    await user.click(screen.getByRole("button", { name: /語音提示/ }));
+    expect(spokenTexts()).toContainEqual(expect.stringContaining("無障礙設定"));
+
+    await user.click(screen.getByRole("button", { name: "返回首頁" }));
+    expect(spokenTexts()).toContainEqual(expect.stringContaining("自助報到"));
+
+    await user.click(screen.getByRole("button", { name: "開始報到" }));
+    expect(spokenTexts()).toContainEqual(expect.stringContaining("掃描證件"));
+
+    fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
+      target: {
+        files: [new File(["identity"], "identity.png", { type: "image/png" })],
+      },
+    });
+    expect(spokenTexts()).toContainEqual(expect.stringContaining("identity.png"));
+
+    await user.click(screen.getByRole("button", { name: "取消報到" }));
+    await user.click(screen.getByRole("button", { name: "協助" }));
+    expect(spokenTexts()).toContainEqual(expect.stringContaining("協助中心"));
+
+    await user.click(screen.getByRole("button", { name: "返回首頁" }));
+    await user.click(screen.getByRole("button", { name: "語言" }));
+    expect(spokenTexts()).toContainEqual(expect.stringContaining("選擇語言"));
+  });
+
   it("shows completion countdown copy when enabled", async () => {
     const user = userEvent.setup();
     renderApp({ completeCountdownSeconds: 5 });
 
     await user.click(screen.getByRole("button", { name: "開始報到" }));
-    await user.click(screen.getByRole("button", { name: "掃描" }));
+    await uploadAndScan();
     await screen.findByRole("heading", { name: "確認資料" });
     await user.click(screen.getByRole("button", { name: "資料正確" }));
     await user.click(screen.getByRole("button", { name: "確認報到" }));

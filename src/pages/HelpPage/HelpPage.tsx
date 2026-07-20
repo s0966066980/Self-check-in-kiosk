@@ -8,6 +8,7 @@ type HelpPageProps = {
   onHome: () => void;
   onStaffAssist?: () => void;
   onOpenTopic?: (topicId: string) => void;
+  onVoiceHint?: (message: string) => void;
 };
 
 type ModalState =
@@ -17,7 +18,12 @@ type ModalState =
 
 const STAFF_AUTO_CLOSE_MS = 2_000;
 
-export function HelpPage({ onHome, onStaffAssist, onOpenTopic }: HelpPageProps) {
+export function HelpPage({
+  onHome,
+  onStaffAssist,
+  onOpenTopic,
+  onVoiceHint,
+}: HelpPageProps) {
   const { messages } = useI18n();
   const help = messages.help;
   const [modal, setModal] = useState<ModalState>(null);
@@ -36,9 +42,13 @@ export function HelpPage({ onHome, onStaffAssist, onOpenTopic }: HelpPageProps) 
     onOpenTopic?.(topic.id);
     if (topic.callStaff) {
       onStaffAssist?.();
+      onVoiceHint?.(
+        `${help.staffNotifiedTitle}. ${help.staffNotifiedBody}. ${help.staffNotifiedHint}`,
+      );
       setModal({ kind: "staff" });
       return;
     }
+    onVoiceHint?.(`${topic.label}. ${topic.solution}`);
     setModal({ kind: "solution", topic });
   };
 

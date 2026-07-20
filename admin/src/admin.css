@@ -109,6 +109,12 @@ textarea {
   color: var(--ink-muted);
 }
 
+.status-card .status-sub {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  opacity: 0.9;
+}
+
 .status-card.ok {
   border-color: rgba(31, 122, 69, 0.28);
 }
@@ -280,6 +286,11 @@ textarea {
   color: var(--ok);
 }
 
+.banner.warn {
+  background: rgba(196, 92, 38, 0.12);
+  color: var(--accent-strong);
+}
+
 .banner.error {
   background: rgba(161, 38, 38, 0.1);
   color: var(--bad);
@@ -292,6 +303,19 @@ textarea {
   border-radius: 14px;
   background: rgba(44, 36, 24, 0.04);
   border: 1px solid var(--line);
+}
+
+.test-result-fallback {
+  border-color: rgba(161, 38, 38, 0.35);
+  background: rgba(161, 38, 38, 0.06);
+}
+
+.result-row.error-text code {
+  color: var(--bad);
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: right;
+  max-width: 70%;
 }
 
 .result-row {

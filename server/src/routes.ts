@@ -19,6 +19,11 @@ const interpretSchema = z.object({
   page: z.string().min(1).max(32).default("welcome"),
 });
 
+/** Admin dry-run: optional draft settings override (not persisted). */
+const adminTestSchema = interpretSchema.extend({
+  settings: settingsPatchSchema.optional(),
+});
+
 export function createRouter(): Router {
   const router = Router();
 
@@ -108,13 +113,22 @@ export function createRouter(): Router {
 
   /** Admin: quick test interpret without going through kiosk. */
   router.post("/api/admin/assistant/test", async (req, res) => {
-    const parsed = interpretSchema.safeParse(req.body);
+    const parsed = adminTestSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Invalid request", details: parsed.error.flatten() });
       return;
     }
-    const settings = await loadSettings();
-    const result = await interpretWithOllama(settings, parsed.data);
+    const saved = await loadSettings();
+    // Prefer form draft from Admin so users can try a model before saving.
+    const settings = parsed.data.settings
+      ? { ...saved, ...parsed.data.settings }
+      : saved;
+    const { transcript, locale, page } = parsed.data;
+    const result = await interpretWithOllama(settings, {
+      transcript,
+      locale,
+      page,
+    });
     res.json(result);
   });
 

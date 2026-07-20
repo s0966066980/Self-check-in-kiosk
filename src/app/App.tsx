@@ -10,6 +10,7 @@ import { checkInReducer } from "../features/check-in/flowReducer";
 import type {
   AccessibilitySettings,
   CheckInState,
+  IdentityDocument,
   KioskPage,
 } from "../features/check-in/flowTypes";
 import { useIdleTimeout } from "../features/check-in/hooks/useIdleTimeout";
@@ -64,6 +65,7 @@ export function App({ dependencies }: AppProps = {}) {
     () => createInitialState(deps.preferencesStorage),
   );
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [dataIncorrectCount, setDataIncorrectCount] = useState(0);
   const isOnline = useOnlineStatus();
   const scanRequestId = useRef(0);
   const submitRequestId = useRef(0);
@@ -72,6 +74,7 @@ export function App({ dependencies }: AppProps = {}) {
   const goHome = useCallback(() => {
     deps.auditLog.append("BACK_HOME", { page: state.page });
     dispatch({ type: "BACK_HOME" });
+    setDataIncorrectCount(0);
     setAssistantOpen(false);
   }, [deps.auditLog, state.page]);
 
@@ -113,7 +116,9 @@ export function App({ dependencies }: AppProps = {}) {
     deps.auditLog.append("SESSION_START", { page: "welcome" });
   }, [deps.auditLog]);
 
-  const handleScan = useCallback(async () => {
+  const handleScan = useCallback(async (
+    selectedDocumentType?: IdentityDocument["documentType"],
+  ) => {
     const messages = getMessages(state.locale);
 
     if (!isOnline) {
@@ -134,10 +139,13 @@ export function App({ dependencies }: AppProps = {}) {
     dispatch({ type: "SCAN_STARTED" });
 
     try {
-      const identity = await deps.scanner.scan();
+      const scannedIdentity = await deps.scanner.scan();
       if (requestId !== scanRequestId.current) {
         return;
       }
+      const identity = selectedDocumentType
+        ? { ...scannedIdentity, documentType: selectedDocumentType }
+        : scannedIdentity;
       deps.auditLog.append("SCAN_SUCCEEDED", {
         page: "scan",
         meta: { documentType: identity.documentType },
@@ -321,6 +329,15 @@ export function App({ dependencies }: AppProps = {}) {
           deps.auditLog.append("RESCAN", { page: "scan" });
           dispatch({ type: "RESCAN" });
         }}
+        onDataIncorrect={() => {
+          setDataIncorrectCount((count) => count + 1);
+          deps.auditLog.append("RESCAN", {
+            page: "scan",
+            meta: { reason: "data_incorrect" },
+          });
+          dispatch({ type: "RESCAN" });
+        }}
+        dataIncorrectCount={dataIncorrectCount}
         onConfirmIdentity={() => {
           deps.auditLog.append("IDENTITY_CONFIRMED", { page: "confirm" });
           dispatch({ type: "CONFIRM_IDENTITY" });
@@ -358,7 +375,9 @@ type AppContentProps = {
   state: CheckInState;
   isOnline: boolean;
   goHome: () => void;
-  handleScan: () => Promise<void>;
+  handleScan: (
+    documentType?: IdentityDocument["documentType"],
+  ) => Promise<void>;
   handleSubmit: () => Promise<void>;
   handleAssistantCommand: (command: AssistantCommand, reply?: string) => void;
   completeCountdownSeconds: number;
@@ -374,6 +393,8 @@ type AppContentProps = {
   setAccessibility: (patch: Partial<AccessibilitySettings>) => void;
   onStart: () => void;
   onRescan: () => void;
+  onDataIncorrect: () => void;
+  dataIncorrectCount: number;
   onConfirmIdentity: () => void;
   onHelpTopic: (topicId: string) => void;
   onStaffAssist: () => void;
@@ -397,6 +418,8 @@ function AppContent({
   setAccessibility,
   onStart,
   onRescan,
+  onDataIncorrect,
+  dataIncorrectCount,
   onConfirmIdentity,
   onHelpTopic,
   onStaffAssist,
@@ -449,9 +472,34 @@ function AppContent({
     return state.errorMessage;
   }, [messages.errors, state.errorCode, state.errorMessage]);
 
+  const pageVoiceHint = useMemo(() => {
+    switch (state.page) {
+      case "scan":
+        return `${messages.scan.title}. ${messages.scan.description}. ${messages.scan.waitingHint}`;
+      case "review":
+        return `${messages.review.title}. ${messages.review.description}`;
+      case "confirm":
+        return `${messages.confirm.title}. ${messages.confirm.description}`;
+      case "complete":
+        return `${messages.complete.title}. ${messages.complete.codePrefix} ${state.confirmationCode ?? ""}`;
+      case "language":
+        return `${messages.language.title}. ${messages.language.description}`;
+      case "help":
+        return `${messages.help.title}. ${messages.help.description}`;
+      case "accessibility":
+        return `${messages.accessibility.title}. ${messages.accessibility.description}. ${messages.accessibility.voiceHints}: ${messages.accessibility.enabled}`;
+      case "welcome":
+      default:
+        return `${messages.welcome.title}. ${messages.welcome.subtitle}`;
+    }
+  }, [messages, state.confirmationCode, state.page]);
+
   const liveMessage = useMemo(() => {
     if (!state.accessibility.voiceHints) {
       return null;
+    }
+    if (!isOnline) {
+      return `${messages.common.offline}. ${messages.common.offlineHint}`;
     }
     if (state.scanStatus === "scanning") {
       return messages.scan.scanningHint;
@@ -465,17 +513,16 @@ function AppContent({
     if (state.submitStatus === "error" && resolvedErrorMessage) {
       return resolvedErrorMessage;
     }
-    if (state.page === "complete") {
-      return messages.complete.title;
-    }
-    return null;
+    return pageVoiceHint;
   }, [
-    messages.complete.title,
+    isOnline,
+    messages.common.offline,
+    messages.common.offlineHint,
     messages.confirm.submittingHint,
     messages.scan.scanningHint,
+    pageVoiceHint,
     resolvedErrorMessage,
     state.accessibility.voiceHints,
-    state.page,
     state.scanStatus,
     state.submitStatus,
   ]);
@@ -486,6 +533,12 @@ function AppContent({
     }
     speakText(liveMessage, state.locale);
   }, [liveMessage, state.accessibility.voiceHints, state.locale]);
+
+  const announceVoiceHint = useCallback((message: string) => {
+    if (state.accessibility.voiceHints) {
+      speakText(message, state.locale);
+    }
+  }, [state.accessibility.voiceHints, state.locale]);
 
   const helpText = useMemo(() => {
     switch (state.page) {
@@ -511,9 +564,10 @@ function AppContent({
           errorMessage={resolvedErrorMessage}
           isOnline={isOnline}
           onCancel={goHome}
-          onScan={() => {
-            void handleScan();
+          onScan={(documentType) => {
+            void handleScan(documentType);
           }}
+          onVoiceHint={announceVoiceHint}
           scanStatus={state.scanStatus}
         />
       );
@@ -521,9 +575,14 @@ function AppContent({
     case "review":
       page = (
         <ReviewIdentityPage
+          dataIncorrectCount={dataIncorrectCount}
           identity={state.identity}
           onConfirm={onConfirmIdentity}
+          onDataIncorrect={onDataIncorrect}
+          onHome={goHome}
           onRescan={onRescan}
+          onStaffAssist={onStaffAssist}
+          onVoiceHint={announceVoiceHint}
         />
       );
       break;
@@ -574,6 +633,7 @@ function AppContent({
           onHome={goHome}
           onOpenTopic={onHelpTopic}
           onStaffAssist={onStaffAssist}
+          onVoiceHint={announceVoiceHint}
         />
       );
       break;
@@ -591,10 +651,15 @@ function AppContent({
                 ? messages.accessibility.enabled
                 : messages.accessibility.disabled,
               selected: state.accessibility.highContrast,
-              onSelect: () =>
+              onSelect: () => {
+                const enabled = !state.accessibility.highContrast;
+                announceVoiceHint(
+                  `${messages.accessibility.highContrast}. ${enabled ? messages.accessibility.enabled : messages.accessibility.disabled}`,
+                );
                 setAccessibility({
-                  highContrast: !state.accessibility.highContrast,
-                }),
+                  highContrast: enabled,
+                });
+              },
             },
             {
               id: "largeText",
@@ -603,10 +668,15 @@ function AppContent({
                 ? messages.accessibility.enabled
                 : messages.accessibility.disabled,
               selected: state.accessibility.largeText,
-              onSelect: () =>
+              onSelect: () => {
+                const enabled = !state.accessibility.largeText;
+                announceVoiceHint(
+                  `${messages.accessibility.largeText}. ${enabled ? messages.accessibility.enabled : messages.accessibility.disabled}`,
+                );
                 setAccessibility({
-                  largeText: !state.accessibility.largeText,
-                }),
+                  largeText: enabled,
+                });
+              },
             },
             {
               id: "voiceHints",
@@ -615,10 +685,16 @@ function AppContent({
                 ? messages.accessibility.enabled
                 : messages.accessibility.disabled,
               selected: state.accessibility.voiceHints,
-              onSelect: () =>
+              onSelect: () => {
+                if (state.accessibility.voiceHints) {
+                  announceVoiceHint(
+                    `${messages.accessibility.voiceHints}. ${messages.accessibility.disabled}`,
+                  );
+                }
                 setAccessibility({
                   voiceHints: !state.accessibility.voiceHints,
-                }),
+                });
+              },
             },
           ]}
           onHome={goHome}

@@ -370,52 +370,6 @@ h1 {
   overflow-wrap: break-word;
 }
 
-/* ── Scan beam animation (used in ScanDocumentPage) ── */
-
-.scanner-line {
-  position: absolute;
-  right: 14%;
-  left: 14%;
-  top: 47%;
-  height: 4px;
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(196, 148, 74, 0.16),
-    #FFF5DC,
-    rgba(107, 140, 90, 0.32),
-    transparent
-  );
-  box-shadow:
-    0 0 8px rgba(255, 245, 220, 0.9),
-    0 0 22px rgba(196, 148, 74, 0.4);
-  animation: scan-sweep 2.6s ease-in-out infinite;
-}
-
-@keyframes scan-sweep {
-  0% {
-    transform: translateX(-18%);
-    opacity: 0.46;
-  }
-  50% {
-    transform: translateX(18%);
-    opacity: 1;
-  }
-  100% {
-    transform: translateX(-18%);
-    opacity: 0.46;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .scanner-line {
-    animation: none;
-    opacity: 0.85;
-    transform: none;
-  }
-}
-
 /* ── Bottom quick-actions (Welcome) ── */
 
 .bottom-actions {
@@ -482,8 +436,531 @@ h1 {
   color: #a55a3c;
 }
 
+/* ── Step 2 image upload and placement guidance ── */
+
+.upload-scanner-panel {
+  gap: clamp(10px, 1.35dvh, 16px);
+}
+
+.document-type-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.document-type-fieldset legend {
+  margin-bottom: 8px;
+  color: var(--ink-strong);
+  font-size: clamp(0.82rem, 1.4dvh, 0.98rem);
+  font-weight: 800;
+}
+
+.document-type-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.document-type-option {
+  position: relative;
+  min-height: 60px;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.5);
+  color: var(--ink);
+  cursor: pointer;
+  font-size: clamp(0.78rem, 1.3dvh, 0.94rem);
+  font-weight: 750;
+  transition: border-color 180ms ease, background 180ms ease, transform 180ms ease;
+}
+
+.document-type-option:hover {
+  transform: translateY(-1px);
+}
+
+.document-type-option:focus-within {
+  outline: 3px solid rgba(61, 94, 46, 0.28);
+  outline-offset: 2px;
+}
+
+.document-type-option.is-selected {
+  border-color: rgba(61, 94, 46, 0.6);
+  background: rgba(107, 140, 90, 0.13);
+  color: var(--ink-strong);
+}
+
+.document-type-option input,
+.document-upload input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.document-type-thumb {
+  width: 52px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+}
+
+.document-type-thumb .document-artwork {
+  width: 52px;
+  max-height: 42px;
+}
+
+.document-upload {
+  position: relative;
+  min-height: 72px;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 2px dashed rgba(120, 100, 70, 0.3);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.28);
+  color: var(--primary);
+  cursor: pointer;
+  transition: border-color 180ms ease, background 180ms ease;
+}
+
+.document-upload:hover,
+.document-upload:focus-within {
+  border-color: rgba(61, 94, 46, 0.58);
+  background: rgba(255, 255, 255, 0.52);
+}
+
+.document-upload:focus-within {
+  outline: 3px solid rgba(61, 94, 46, 0.25);
+  outline-offset: 2px;
+}
+
+.document-upload.has-file {
+  border-style: solid;
+  border-color: rgba(61, 94, 46, 0.42);
+}
+
+.document-upload.is-disabled {
+  cursor: wait;
+  opacity: 0.58;
+}
+
+.upload-preview {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+  box-shadow: 0 4px 12px rgba(54, 42, 24, 0.14);
+}
+
+.upload-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.upload-copy strong {
+  color: var(--ink-strong);
+  font-size: clamp(0.9rem, 1.5dvh, 1.05rem);
+}
+
+.upload-copy span {
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: clamp(0.76rem, 1.25dvh, 0.9rem);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scan-upload-status {
+  min-height: 48px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--primary);
+}
+
+.scan-upload-status:not(:has(> svg)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.scan-upload-status.is-error {
+  color: #a55a3c;
+}
+
+/* Match .kiosk-screen (9:16 centered frame) so the modal stays inside the UI window */
+.placement-overlay {
+  position: fixed;
+  z-index: 1000;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(100vw, calc(100dvh * 9 / 16));
+  height: 100dvh;
+  max-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: clamp(8px, 1.4dvh, 14px);
+  box-sizing: border-box;
+  background: rgba(35, 29, 20, 0.5);
+  backdrop-filter: blur(8px);
+  animation: placement-fade-in 220ms ease-out;
+  overflow: hidden;
+}
+
+.placement-dialog {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  align-content: start;
+  gap: clamp(8px, 1.4dvh, 14px);
+  padding: clamp(14px, 2dvh, 22px) clamp(12px, 2.4dvw, 18px);
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: clamp(18px, 2.5dvh, 28px);
+  background: linear-gradient(155deg, rgba(255, 253, 247, 0.99), rgba(242, 237, 224, 0.98));
+  box-shadow: 0 30px 80px rgba(28, 20, 10, 0.32);
+  color: var(--ink);
+  animation: placement-dialog-in 260ms ease-out;
+}
+
+.placement-dialog header {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding-inline: clamp(28px, 8dvw, 48px);
+  text-align: center;
+  min-width: 0;
+}
+
+.placement-dialog h2,
+.placement-dialog p {
+  margin: 0;
+}
+
+.placement-dialog h2 {
+  width: 100%;
+  color: var(--ink-strong);
+  font-size: clamp(1.1rem, 2.4dvh, 1.65rem);
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: break-word;
+}
+
+.placement-dialog header p {
+  color: var(--ink-muted);
+  font-size: clamp(0.8rem, 1.35dvh, 0.96rem);
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+
+.placement-kicker {
+  color: var(--primary-strong);
+  font-size: clamp(0.72rem, 1.2dvh, 0.88rem);
+  font-weight: 850;
+  letter-spacing: 0.08em;
+}
+
+.placement-close {
+  position: absolute;
+  top: clamp(8px, 1.2dvh, 14px);
+  right: clamp(8px, 1.2dvh, 14px);
+  width: clamp(36px, 5dvh, 44px);
+  height: clamp(36px, 5dvh, 44px);
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(90, 75, 55, 0.09);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+/* Portrait kiosk: stack document → arrow → scanner bed so content never overflows width */
+.placement-visual {
+  display: grid;
+  grid-template-columns: 1fr;
+  justify-items: stretch;
+  align-items: center;
+  gap: clamp(4px, 0.8dvh, 8px);
+  min-width: 0;
+  min-height: 0;
+}
+
+.placement-document {
+  width: 100%;
+  min-width: 0;
+  height: clamp(88px, 13dvh, 132px);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.placement-document .document-artwork {
+  width: min(100%, 200px);
+  max-width: 100%;
+  height: auto;
+  max-height: 100%;
+  filter: drop-shadow(0 8px 8px rgba(40, 30, 18, 0.14));
+}
+
+.placement-document-passport .document-artwork {
+  width: min(100%, 240px);
+}
+
+.placement-arrow {
+  display: grid;
+  place-items: center;
+  height: clamp(18px, 2.4dvh, 28px);
+  color: var(--primary-strong);
+  font-size: clamp(1.15rem, 2.2dvh, 1.6rem);
+  transform: none;
+}
+
+.scanner-bed {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  height: clamp(108px, 15.5dvh, 156px);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 3px solid #817761;
+  border-radius: clamp(14px, 2dvh, 22px);
+  background: linear-gradient(145deg, #ded8c9, #f8f4e8 48%, #d3ccbb);
+  box-shadow: inset 0 0 0 7px rgba(255, 255, 255, 0.38), 0 10px 20px rgba(44, 34, 20, 0.12);
+}
+
+.scanner-bed > span {
+  position: absolute;
+  top: clamp(6px, 1dvh, 10px);
+  left: clamp(8px, 1.5dvw, 14px);
+  color: #665d4d;
+  font-size: clamp(0.64rem, 1.1dvh, 0.72rem);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.scanner-bed::after {
+  content: "";
+  position: absolute;
+  inset: clamp(14px, 2.2dvh, 24px);
+  border: 2px dashed rgba(61, 94, 46, 0.42);
+  border-radius: 13px;
+  pointer-events: none;
+}
+
+.scanner-alignment-mark {
+  position: absolute;
+  inset: clamp(14px, 2.2dvh, 24px);
+  z-index: 0;
+  pointer-events: none;
+}
+
+.scanner-alignment-mark::before,
+.scanner-alignment-mark::after {
+  content: "";
+  position: absolute;
+  background: rgba(61, 94, 46, 0.42);
+}
+
+.scanner-alignment-mark::before {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+}
+
+.scanner-alignment-mark::after {
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+.scanner-bed-document {
+  z-index: 1;
+  width: min(72%, 160px);
+  max-width: 100%;
+  max-height: 78%;
+  display: grid;
+  place-items: center;
+  transform: none;
+  overflow: hidden;
+}
+
+.scanner-bed-document-passport {
+  width: min(88%, 200px);
+}
+
+.scanner-bed-document .document-artwork {
+  width: 100%;
+  height: auto;
+  max-height: 100%;
+}
+
+.document-artwork {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.placement-instruction {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: clamp(8px, 1.2dvh, 11px) clamp(10px, 1.5dvw, 14px);
+  border-radius: 14px;
+  background: rgba(107, 140, 90, 0.13);
+  color: var(--primary-strong);
+  font-size: clamp(0.78rem, 1.3dvh, 0.94rem);
+  font-weight: 800;
+  text-align: center;
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+
+.placement-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.placement-actions .secondary-action {
+  min-width: 0;
+  width: 100%;
+}
+
+.placement-confirm {
+  min-height: clamp(44px, 6dvh, 52px);
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 clamp(12px, 2dvw, 18px);
+  border: 0;
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+  box-shadow: 0 8px 20px rgba(61, 94, 46, 0.22);
+  color: white;
+  cursor: pointer;
+  font-size: clamp(0.84rem, 1.4dvh, 1rem);
+  font-weight: 850;
+}
+
+.placement-confirm span {
+  overflow-wrap: break-word;
+  text-align: center;
+}
+
+.placement-close:focus-visible,
+.placement-confirm:focus-visible {
+  outline: 3px solid #c48f38;
+  outline-offset: 3px;
+}
+
+@keyframes placement-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes placement-dialog-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Short kiosk heights: further compress visual blocks so header + actions stay visible */
+@media (max-height: 740px) {
+  .placement-document {
+    height: clamp(72px, 11dvh, 100px);
+  }
+
+  .scanner-bed {
+    height: clamp(92px, 13dvh, 120px);
+  }
+
+  .placement-dialog {
+    gap: 6px;
+    padding: 12px 12px 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .placement-overlay,
+  .placement-dialog,
+  .document-type-option {
+    animation: none;
+    transition: none;
+  }
+}
+
+.kiosk-screen[data-high-contrast="true"] .document-type-option,
+.kiosk-screen[data-high-contrast="true"] .document-upload,
+.kiosk-screen[data-high-contrast="true"] .placement-dialog {
+  border: 2px solid #000;
+  background: #fff;
+}
+
+/* Scan effects only while is-scanning */
+.scanner-frame.is-scanning .scanner-line {
+  position: absolute;
+  right: 14%;
+  left: 14%;
+  top: 18%;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(196, 148, 74, 0.16),
+    #fff5dc,
+    rgba(107, 140, 90, 0.45),
+    transparent
+  );
+  box-shadow:
+    0 0 8px rgba(255, 245, 220, 0.9),
+    0 0 22px rgba(196, 148, 74, 0.4);
+  animation: scan-sweep-y 1.6s ease-in-out infinite;
+}
+
 .spin-icon {
   animation: spin 1s linear infinite;
+  z-index: 1;
+}
+
+@keyframes scan-sweep-y {
+  0% {
+    top: 16%;
+    opacity: 0.5;
+  }
+  50% {
+    top: 78%;
+    opacity: 1;
+  }
+  100% {
+    top: 16%;
+    opacity: 0.5;
+  }
 }
 
 @keyframes spin {
@@ -493,8 +970,14 @@ h1 {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .scanner-frame.is-scanning .scanner-line,
   .spin-icon {
     animation: none;
+  }
+
+  .scanner-frame.is-scanning .scanner-line {
+    top: 50%;
+    opacity: 0.85;
   }
 }
 
@@ -721,6 +1204,83 @@ h1 {
   background: #fff;
 }
 
+/* ── Passport placement guide (review step) ── */
+
+.passport-placement {
+  width: 100%;
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(107, 140, 90, 0.28);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.92), rgba(236, 245, 232, 0.88));
+  box-shadow: 0 8px 20px rgba(60, 80, 40, 0.06);
+  text-align: left;
+}
+
+.passport-placement-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--primary-strong, #3d5e2e);
+}
+
+.passport-placement-header div {
+  display: grid;
+  gap: 2px;
+}
+
+.passport-placement-header strong {
+  font-size: clamp(0.95rem, 1.6dvh, 1.08rem);
+  color: var(--ink-strong);
+}
+
+.passport-placement-header span {
+  font-size: clamp(0.8rem, 1.3dvh, 0.92rem);
+  color: var(--ink-muted, #6b5e4e);
+  font-weight: 600;
+}
+
+.passport-placement-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.passport-placement-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink);
+  font-size: clamp(0.84rem, 1.4dvh, 0.96rem);
+  line-height: 1.35;
+  font-weight: 600;
+}
+
+.passport-placement-steps li svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--primary-strong, #3d5e2e);
+}
+
+.help-modal-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.passport-placement-in-modal {
+  max-height: min(28dvh, 200px);
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
 /* ── Help center modal ── */
 
 .help-modal-overlay {
@@ -729,16 +1289,24 @@ h1 {
   z-index: 30;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: clamp(10px, 1.6dvh, 16px);
+  box-sizing: border-box;
   background: rgba(40, 32, 20, 0.36);
   backdrop-filter: blur(5px);
+  overflow: hidden;
 }
 
 .help-modal-panel {
   width: min(100%, 26rem);
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   display: grid;
-  gap: 14px;
-  padding: 18px 16px 16px;
+  gap: clamp(10px, 1.4dvh, 14px);
+  padding: clamp(14px, 1.8dvh, 18px) clamp(12px, 2dvw, 16px) clamp(12px, 1.6dvh, 16px);
+  box-sizing: border-box;
   border-radius: 24px;
   border: 1px solid rgba(255, 255, 255, 0.75);
   background:
@@ -785,9 +1353,12 @@ h1 {
 .help-modal-action {
   width: 100%;
   justify-content: center;
-  grid-template-columns: 1fr;
   min-height: clamp(48px, 6.5dvh, 58px);
   font-size: clamp(1.05rem, 2.2dvh, 1.35rem);
+}
+
+.help-modal-action > svg {
+  display: none;
 }
 
 .help-modal-staff {
@@ -1127,7 +1698,11 @@ h1 {
 
   .primary-action {
     min-height: 48px;
-    padding: 0 20px;
+    padding: 0 36px;
+  }
+
+  .primary-action > svg {
+    right: 14px;
   }
 
   .bottom-actions {
