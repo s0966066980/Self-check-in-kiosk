@@ -28,6 +28,12 @@ export type IdentityDocument = {
   nationality: string;
   birthDate: string;
   expiresAt: string | null;
+  /** ROC national ID issue date (發證日期). Passport leaves this null. */
+  issuedAt?: string | null;
+  /** ROC national ID issue kind: 初發 / 補發 / 換發. */
+  issueType?: string | null;
+  /** ROC national ID issuing place, e.g. 北市. */
+  issuePlace?: string | null;
   verificationStatus?: "accepted" | "needs_review";
   scanId?: string;
   fields?: Record<string, IdentityFieldResult>;

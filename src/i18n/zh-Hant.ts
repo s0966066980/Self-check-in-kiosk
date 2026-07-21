@@ -124,6 +124,9 @@ export const zhHant: Messages = {
       nationality: "國籍",
       birthDate: "出生日期",
       expiresAt: "有效期限",
+      issuedAt: "發證日期",
+      issueType: "發證類型",
+      issuePlace: "發證地",
     },
     documentTypes: {
       passport: "護照",

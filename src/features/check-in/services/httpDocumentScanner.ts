@@ -19,6 +19,9 @@ type ScanPayload = {
     nationality: string | null;
     birthDate: string | null;
     expiresAt: string | null;
+    issuedAt?: string | null;
+    issueType?: string | null;
+    issuePlace?: string | null;
   };
   fields: Record<string, IdentityFieldResult>;
   quality: {
@@ -99,6 +102,16 @@ function parsePayload(value: unknown): ScanPayload | null {
   if (!nullableStringKeys.every((key) => typeof identity[key] === "string" || identity[key] === null)) {
     return null;
   }
+  const optionalIssueKeys = ["issuedAt", "issueType", "issuePlace"] as const;
+  for (const key of optionalIssueKeys) {
+    if (
+      identity[key] !== undefined &&
+      typeof identity[key] !== "string" &&
+      identity[key] !== null
+    ) {
+      return null;
+    }
+  }
   if (!Object.values(value.fields).every(isField)) return null;
   return value as unknown as ScanPayload;
 }
@@ -174,6 +187,9 @@ export function createHttpDocumentScanner(options: {
           nationality: identity.nationality,
           birthDate: identity.birthDate,
           expiresAt: identity.expiresAt,
+          issuedAt: identity.issuedAt ?? null,
+          issueType: identity.issueType ?? null,
+          issuePlace: identity.issuePlace ?? null,
           verificationStatus: payload.status,
           scanId: payload.scanId,
           fields: payload.fields,

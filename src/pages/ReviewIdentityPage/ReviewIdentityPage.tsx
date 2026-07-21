@@ -59,12 +59,16 @@ export function ReviewIdentityPage({
   const [isEditing, setIsEditing] = useState(false);
   const [editErrors, setEditErrors] = useState<Record<string, string>>({});
   const [savedMessage, setSavedMessage] = useState(false);
+  const isNationalId = identity?.documentType === "national_id";
   const [draft, setDraft] = useState(() => ({
     fullName: identity?.fullName ?? "",
     documentNumber: identity?.documentNumber ?? "",
     nationality: identity?.nationality ?? "",
     birthDate: identity?.birthDate ?? "",
     expiresAt: identity?.expiresAt ?? "",
+    issuedAt: identity?.issuedAt ?? "",
+    issueType: identity?.issueType ?? "",
+    issuePlace: identity?.issuePlace ?? "",
   }));
 
   useEffect(() => {
@@ -75,6 +79,9 @@ export function ReviewIdentityPage({
       nationality: identity.nationality,
       birthDate: identity.birthDate,
       expiresAt: identity.expiresAt ?? "",
+      issuedAt: identity.issuedAt ?? "",
+      issueType: identity.issueType ?? "",
+      issuePlace: identity.issuePlace ?? "",
     });
   }, [identity, isEditing]);
 
@@ -120,6 +127,9 @@ export function ReviewIdentityPage({
       nationality: identity.nationality,
       birthDate: identity.birthDate,
       expiresAt: identity.expiresAt ?? "",
+      issuedAt: identity.issuedAt ?? "",
+      issueType: identity.issueType ?? "",
+      issuePlace: identity.issuePlace ?? "",
     });
     setEditErrors({});
     setSavedMessage(false);
@@ -128,7 +138,15 @@ export function ReviewIdentityPage({
 
   const saveEdits = () => {
     if (!identity) return;
-    const required = ["fullName", "documentNumber", "nationality", "birthDate"] as const;
+    const required = [
+      "fullName",
+      "documentNumber",
+      "nationality",
+      "birthDate",
+      ...(identity.documentType === "national_id"
+        ? (["issuedAt", "issueType", "issuePlace"] as const)
+        : []),
+    ] as const;
     const errors = Object.fromEntries(
       required
         .filter((field) => !draft[field].trim())
@@ -143,7 +161,18 @@ export function ReviewIdentityPage({
       documentNumber: draft.documentNumber.trim().toUpperCase(),
       nationality: draft.nationality.trim().toUpperCase(),
       birthDate: draft.birthDate,
-      expiresAt: draft.expiresAt || null,
+      expiresAt:
+        identity.documentType === "national_id" ? null : draft.expiresAt || null,
+      issuedAt:
+        identity.documentType === "national_id" ? draft.issuedAt || null : null,
+      issueType:
+        identity.documentType === "national_id"
+          ? draft.issueType.trim() || null
+          : null,
+      issuePlace:
+        identity.documentType === "national_id"
+          ? draft.issuePlace.trim() || null
+          : null,
     };
     const manualField = (value: string | null, optional = false) => ({
       value,
@@ -161,6 +190,18 @@ export function ReviewIdentityPage({
         nationality: manualField(values.nationality),
         birthDate: manualField(values.birthDate),
         expiresAt: manualField(values.expiresAt, true),
+        issuedAt: manualField(
+          values.issuedAt,
+          identity.documentType !== "national_id",
+        ),
+        issueType: manualField(
+          values.issueType,
+          identity.documentType !== "national_id",
+        ),
+        issuePlace: manualField(
+          values.issuePlace,
+          identity.documentType !== "national_id",
+        ),
       },
     });
     setEditErrors({});
@@ -171,7 +212,7 @@ export function ReviewIdentityPage({
 
   if (!identity) {
     return (
-      <div className="page flow-page">
+      <div className="page flow-page review-page">
         <header className="page-header">
           <h1>{t.title}</h1>
           <p>{t.missing}</p>
@@ -208,7 +249,7 @@ export function ReviewIdentityPage({
   };
 
   return (
-    <div className="page flow-page">
+    <div className="page flow-page review-page">
       <header className="page-header">
         <p className="eyebrow">{t.eyebrow}</p>
         <h1>{t.title}</h1>
@@ -231,15 +272,25 @@ export function ReviewIdentityPage({
         {isEditing ? (
           <div className="identity-edit-form">
             <p>{t.editDescription}</p>
-            {([
-              ["fullName", t.fields.fullName, "text"],
-              ["documentNumber", t.fields.documentNumber, "text"],
-              ["nationality", t.fields.nationality, "text"],
-              ["birthDate", t.fields.birthDate, "date"],
-              ["expiresAt", t.fields.expiresAt, "date"],
-            ] as const).map(([field, label, type]) => (
+            {(
+              (
+                [
+                  ["fullName", t.fields.fullName, "text", true],
+                  ["documentNumber", t.fields.documentNumber, "text", true],
+                  ["nationality", t.fields.nationality, "text", true],
+                  ["birthDate", t.fields.birthDate, "date", true],
+                  ...(isNationalId
+                    ? ([
+                        ["issuedAt", t.fields.issuedAt, "date", true],
+                        ["issueType", t.fields.issueType, "text", true],
+                        ["issuePlace", t.fields.issuePlace, "text", true],
+                      ] as const)
+                    : ([["expiresAt", t.fields.expiresAt, "date", false]] as const)),
+                ] as const
+              )
+            ).map(([field, label, type, required]) => (
               <label className={`identity-edit-field${editErrors[field] ? " has-error" : ""}`} key={field}>
-                <span>{label}{field !== "expiresAt" ? " *" : ""}</span>
+                <span>{label}{required ? " *" : ""}</span>
                 <input
                   aria-invalid={Boolean(editErrors[field])}
                   autoComplete="off"
@@ -281,10 +332,27 @@ export function ReviewIdentityPage({
             <dt>{t.fields.birthDate}</dt>
             {renderIdentityValue("birthDate", identity.birthDate)}
           </div>
-          <div>
-            <dt>{t.fields.expiresAt}</dt>
-            {renderIdentityValue("expiresAt", identity.expiresAt)}
-          </div>
+          {isNationalId ? (
+            <>
+              <div>
+                <dt>{t.fields.issuedAt}</dt>
+                {renderIdentityValue("issuedAt", identity.issuedAt ?? null)}
+              </div>
+              <div>
+                <dt>{t.fields.issueType}</dt>
+                {renderIdentityValue("issueType", identity.issueType ?? null)}
+              </div>
+              <div>
+                <dt>{t.fields.issuePlace}</dt>
+                {renderIdentityValue("issuePlace", identity.issuePlace ?? null)}
+              </div>
+            </>
+          ) : (
+            <div>
+              <dt>{t.fields.expiresAt}</dt>
+              {renderIdentityValue("expiresAt", identity.expiresAt)}
+            </div>
+          )}
         </dl>}
       </GlassPanel>
 

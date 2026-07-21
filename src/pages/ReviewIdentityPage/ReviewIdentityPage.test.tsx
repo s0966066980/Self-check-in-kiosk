@@ -122,6 +122,31 @@ describe("ReviewIdentityPage", () => {
     expect(screen.getByText("—")).toBeInTheDocument();
   });
 
+  it("shows ROC issue fields instead of expiry for national ID", () => {
+    renderReview({
+      identity: {
+        ...mockIdentityDocument,
+        documentType: "national_id",
+        fullName: "陳筱玲",
+        documentNumber: "A234567890",
+        nationality: "TWN",
+        birthDate: "1968-06-05",
+        expiresAt: null,
+        issuedAt: "2005-07-01",
+        issueType: "換發",
+        issuePlace: "北市",
+      },
+    });
+
+    expect(screen.getByText("發證日期")).toBeInTheDocument();
+    expect(screen.getByText("2005-07-01")).toBeInTheDocument();
+    expect(screen.getByText("發證類型")).toBeInTheDocument();
+    expect(screen.getByText("換發")).toBeInTheDocument();
+    expect(screen.getByText("發證地")).toBeInTheDocument();
+    expect(screen.getByText("北市")).toBeInTheDocument();
+    expect(screen.queryByText("有效期限")).not.toBeInTheDocument();
+  });
+
   it("returns to scan when data is marked incorrect under threshold", async () => {
     const user = userEvent.setup();
     const onRescan = vi.fn();

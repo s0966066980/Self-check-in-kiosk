@@ -128,13 +128,14 @@ def test_expired_passport_requires_review() -> None:
     )
 
 
-def test_taiwan_national_id_extracts_only_supported_fields() -> None:
+def test_taiwan_national_id_extracts_issue_record_like_verification_standard() -> None:
     result = recognizer(
         [
             OcrLine("中華民國國民身分證", 0.99),
             OcrLine("姓名 王小明", 0.98),
             OcrLine("A123456789", 0.99),
             OcrLine("出生日期 民國80年01月02日", 0.97),
+            OcrLine("發證日期 民國100年3月15日 (新北市) 換發", 0.96),
         ]
     ).recognize(b"id-image", "national_id", "front")
 
@@ -144,8 +145,14 @@ def test_taiwan_national_id_extracts_only_supported_fields() -> None:
     assert result.identity.nationality == "TWN"
     assert result.identity.birth_date == "1991-01-02"
     assert result.identity.expires_at is None
+    assert result.identity.issued_at == "2011-03-15"
+    assert result.identity.issue_type == "換發"
+    assert result.identity.issue_place == "新北市"
     assert result.fields["nationality"].source == "derived"
     assert result.fields["expiresAt"].validation == "not_applicable"
+    assert result.fields["issuedAt"].validation == "valid"
+    assert result.fields["issueType"].value == "換發"
+    assert result.fields["issuePlace"].value == "新北市"
 
 
 def test_taiwan_id_birth_date_can_be_a_separate_ocr_line() -> None:
@@ -156,12 +163,16 @@ def test_taiwan_id_birth_date_can_be_a_separate_ocr_line() -> None:
             OcrLine("A123456789", 0.99),
             OcrLine("出生", 0.99),
             OcrLine("民國80年01月02日", 0.97),
+            OcrLine("發證日期 民國94年7月1日(北市)初發", 0.95),
         ]
     ).recognize(b"id-image", "national_id", "front")
 
     assert result.status == "accepted"
     assert result.identity.birth_date == "1991-01-02"
     assert result.identity.nationality == "TWN"
+    assert result.identity.issued_at == "2005-07-01"
+    assert result.identity.issue_type == "初發"
+    assert result.identity.issue_place == "北市"
 
 
 def test_taiwan_id_recovers_spatially_split_name_and_leading_letter() -> None:
@@ -184,12 +195,93 @@ def test_taiwan_id_recovers_spatially_split_name_and_leading_letter() -> None:
             ),
             OcrLine("0100000004", 0.99),
             OcrLine("出生日期 民國80年01月02日", 0.97),
+            OcrLine("發證期民國94年7月1日(北市)換發", 0.96),
         ]
     ).recognize(b"id-image", "national_id", "front")
 
     assert result.status == "accepted"
     assert result.identity.full_name == "王小明"
     assert result.identity.document_number == "O100000004"
+    assert result.identity.issued_at == "2005-07-01"
+    assert result.identity.issue_type == "換發"
+    assert result.identity.issue_place == "北市"
+
+
+def test_taiwan_id_without_issue_record_needs_review() -> None:
+    result = recognizer(
+        [
+            OcrLine("中華民國國民身分證", 0.99),
+            OcrLine("姓名 王小明", 0.98),
+            OcrLine("A123456789", 0.99),
+            OcrLine("出生日期 民國80年01月02日", 0.97),
+        ]
+    ).recognize(b"id-image", "national_id", "front")
+
+    assert result.status == "needs_review"
+    assert result.identity.issued_at is None
+    assert any(check.code == "ISSUE_DATE_VALID" and not check.passed for check in result.validations)
+
+
+def test_japanese_passport_pp_type_mrz_is_accepted() -> None:
+    result = recognizer(
+        [
+            OcrLine("PPJPNGAIMU<<SAKURA<<<<<<<<<<<<<<<<<<<<<<<<<<", 0.99),
+            OcrLine("ZZ10000012JPN0002200F3503247<<<<<<<<<<<<<<08", 0.99),
+        ]
+    ).recognize(b"passport-image", "passport", "bio_page")
+
+    assert result.status == "accepted"
+    assert result.identity.full_name == "SAKURA GAIMU"
+    assert result.identity.document_number == "ZZ1000001"
+    assert result.identity.nationality == "JPN"
+    assert result.identity.birth_date == "2000-02-20"
+    assert result.identity.expires_at == "2035-03-24"
+
+
+def test_korean_passport_pm_type_and_digit_confusion_in_nationality() -> None:
+    result = recognizer(
+        [
+            OcrLine("PMKORHONG<<GIL<DONG<<<<<<<<<<<<<<<<<<<<<<", 0.99),
+            OcrLine("M123A45674K0R8808154M31122164661192V22682", 0.99),
+        ]
+    ).recognize(b"passport-image", "passport", "bio_page")
+
+    assert result.identity.full_name == "GIL DONG HONG"
+    assert result.identity.document_number == "M123A4567"
+    assert result.identity.nationality == "KOR"
+    assert result.identity.birth_date == "1988-08-15"
+    assert result.identity.expires_at == "2031-12-21"
+
+
+def test_chinese_passport_missing_filler_after_p_is_repaired() -> None:
+    result = recognizer(
+        [
+            OcrLine("PCHNYANG<<ZHA0<<<<<<<<<<<<<<<<<<<<<<<<<<<<<", 0.95),
+            OcrLine("PE00000007CHN8509037F2807018NB00NFNB<<<<A912", 0.99),
+        ]
+    ).recognize(b"passport-image", "passport", "bio_page")
+
+    assert result.identity.full_name == "ZHAO YANG"
+    assert result.identity.document_number == "PE0000000"
+    assert result.identity.nationality == "CHN"
+    assert result.identity.birth_date == "1985-09-03"
+    assert result.identity.expires_at == "2028-07-01"
+
+
+def test_usa_passport_missing_leading_p_is_repaired() -> None:
+    # Document number field is 9 chars (31195855 + filler) with check digit 4.
+    result = recognizer(
+        [
+            OcrLine("<USAGUPTA<<RAHUL<RAM<<<<<<<<<<<<<<<<<<", 0.99),
+            OcrLine("31195855<4USA7401227M1409175<<<<<<<<<<<<<<00", 0.99),
+        ]
+    ).recognize(b"passport-image", "passport", "bio_page")
+
+    assert result.identity.full_name == "RAHUL RAM GUPTA"
+    assert result.identity.document_number == "31195855"
+    assert result.identity.nationality == "USA"
+    assert result.identity.birth_date == "1974-01-22"
+    assert result.identity.expires_at == "2014-09-17"
 
 
 def test_unreadable_image_is_rejected_with_actionable_quality_issue() -> None:

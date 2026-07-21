@@ -20,6 +20,9 @@ export const documentScanResultSchema = z.object({
     nationality: z.string().nullable(),
     birthDate: z.string().nullable(),
     expiresAt: z.string().nullable(),
+    issuedAt: z.string().nullable().optional(),
+    issueType: z.string().nullable().optional(),
+    issuePlace: z.string().nullable().optional(),
   }),
   fields: z.record(fieldResultSchema),
   quality: z.object({

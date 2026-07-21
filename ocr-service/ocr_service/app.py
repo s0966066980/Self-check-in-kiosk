@@ -129,6 +129,9 @@ def _camel_result(result: DocumentScanResult) -> dict[str, Any]:
             "nationality": result.identity.nationality,
             "birthDate": result.identity.birth_date,
             "expiresAt": result.identity.expires_at,
+            "issuedAt": result.identity.issued_at,
+            "issueType": result.identity.issue_type,
+            "issuePlace": result.identity.issue_place,
         },
         "fields": {
             name: asdict(field)

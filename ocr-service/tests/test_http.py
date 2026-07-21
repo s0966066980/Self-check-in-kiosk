@@ -57,6 +57,9 @@ def test_recognize_endpoint_returns_narrow_camel_case_contract() -> None:
         "nationality": "UTO",
         "birthDate": "1974-08-12",
         "expiresAt": "2030-01-01",
+        "issuedAt": None,
+        "issueType": None,
+        "issuePlace": None,
     }
     assert payload["model"] == {
         "pipelineVersion": "3.7.0-test",

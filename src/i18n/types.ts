@@ -129,6 +129,9 @@ export type Messages = {
       nationality: string;
       birthDate: string;
       expiresAt: string;
+      issuedAt: string;
+      issueType: string;
+      issuePlace: string;
     };
     documentTypes: {
       passport: string;

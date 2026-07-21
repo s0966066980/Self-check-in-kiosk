@@ -314,6 +314,11 @@
   padding: clamp(4px, 0.6dvh, 10px) 0;
 }
 
+/* Step 3 (review): keep content full-board — no scroll window */
+.screen-content:has(.review-page) {
+  overflow: hidden;
+}
+
 /* ── Page — centered with equal spacing ── */
 
 .page {
@@ -1487,18 +1492,35 @@ h1 {
 }
 
 .passport-placement-in-modal {
-  max-height: min(28dvh, 200px);
+  max-height: none;
   min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
+  overflow: visible;
+  gap: clamp(6px, 1dvh, 10px);
+  padding: clamp(8px, 1.2dvh, 12px) clamp(10px, 1.5dvw, 14px);
 }
 
-/* ── Help center modal ── */
+.passport-placement-in-modal .passport-placement-steps {
+  gap: 4px;
+}
+
+.passport-placement-in-modal .passport-placement-steps li {
+  padding: clamp(6px, 0.9dvh, 8px) 10px;
+  font-size: clamp(0.78rem, 1.25dvh, 0.9rem);
+}
+
+/* ── Help center modal ──
+   Match .kiosk-screen (9:16 centered frame) so the modal stays full-board
+   inside the UI window — no nested scroll window. */
 
 .help-modal-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 30;
+  position: fixed;
+  z-index: 1000;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(100vw, calc(100dvh * 9 / 16));
+  height: 100dvh;
+  max-height: 100dvh;
   display: grid;
   place-items: center;
   padding: clamp(10px, 1.6dvh, 16px);
@@ -1513,11 +1535,11 @@ h1 {
   max-width: 100%;
   max-height: 100%;
   min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   display: grid;
-  gap: clamp(10px, 1.4dvh, 14px);
-  padding: clamp(14px, 1.8dvh, 18px) clamp(12px, 2dvw, 16px) clamp(12px, 1.6dvh, 16px);
+  align-content: start;
+  gap: clamp(8px, 1.2dvh, 12px);
+  padding: clamp(12px, 1.6dvh, 18px) clamp(12px, 2dvw, 16px) clamp(12px, 1.6dvh, 16px);
   box-sizing: border-box;
   border-radius: 24px;
   border: 1px solid rgba(255, 255, 255, 0.75);
@@ -1646,6 +1668,93 @@ h1 {
 
 /* ── Identity review panel ── */
 
+/* Step 3: fill main area edge-to-edge; no scroll window */
+.review-page {
+  flex: 1 1 auto;
+  align-self: stretch;
+  width: 100%;
+  min-height: 0;
+  height: 100%;
+  max-height: 100%;
+  margin: 0;
+  justify-content: flex-start;
+  gap: clamp(8px, 1.2dvh, 14px);
+  overflow: hidden;
+}
+
+.review-page .page-header {
+  flex: 0 0 auto;
+}
+
+.review-page .page-header p:last-child {
+  margin-top: 4px;
+}
+
+.review-page .recognition-review-banner,
+.review-page .identity-save-message {
+  flex: 0 0 auto;
+  padding: clamp(8px, 1.1dvh, 12px) clamp(12px, 1.6dvw, 16px);
+}
+
+.review-page .identity-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  /* Avatar stays put; only field block scrolls */
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: stretch;
+  gap: clamp(6px, 1dvh, 12px);
+  padding: clamp(10px, 1.4dvh, 18px);
+  overflow: hidden;
+}
+
+.review-page .action-stack {
+  flex: 0 0 auto;
+  margin-top: auto;
+  gap: clamp(6px, 1dvh, 10px);
+}
+
+.review-page .action-stack .primary-action {
+  min-height: clamp(48px, 6.8dvh, 64px);
+}
+
+.review-page .action-stack .secondary-action {
+  min-height: clamp(42px, 5.8dvh, 54px);
+}
+
+.review-page .identity-avatar {
+  flex: 0 0 auto;
+  width: clamp(44px, 6dvh, 64px);
+  height: clamp(44px, 6dvh, 64px);
+}
+
+/* Scroll only the identity data fields (list or edit form) */
+.review-page .identity-list,
+.review-page .identity-edit-form {
+  min-height: 0;
+  max-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 2px;
+  scrollbar-gutter: stable;
+}
+
+.review-page .identity-list div {
+  padding: clamp(5px, 0.85dvh, 10px) 0;
+}
+
+.review-page .identity-edit-form {
+  gap: clamp(6px, 0.9dvh, 10px);
+  align-content: start;
+}
+
+.review-page .identity-edit-field input {
+  min-height: clamp(36px, 5dvh, 44px);
+  padding: 7px 10px;
+}
+
 .identity-avatar {
   width: clamp(56px, 8dvh, 76px);
   height: clamp(56px, 8dvh, 76px);
@@ -1661,6 +1770,7 @@ h1 {
   display: grid;
   gap: 0;
   margin: 0;
+  min-height: 0;
 }
 
 .identity-list div,

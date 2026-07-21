@@ -125,6 +125,9 @@ export const en: Messages = {
       nationality: "Nationality",
       birthDate: "Date of birth",
       expiresAt: "Expiry date",
+      issuedAt: "Date of issue",
+      issueType: "Issue type",
+      issuePlace: "Place of issue",
     },
     documentTypes: {
       passport: "Passport",

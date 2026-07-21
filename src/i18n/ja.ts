@@ -125,6 +125,9 @@ export const ja: Messages = {
       nationality: "国籍",
       birthDate: "生年月日",
       expiresAt: "有効期限",
+      issuedAt: "発行日",
+      issueType: "発行種別",
+      issuePlace: "発行地",
     },
     documentTypes: {
       passport: "パスポート",

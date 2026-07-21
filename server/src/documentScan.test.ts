@@ -20,6 +20,9 @@ const acceptedResult: DocumentScanResult = {
     nationality: "UTO",
     birthDate: "1974-08-12",
     expiresAt: "2012-04-15",
+    issuedAt: null,
+    issueType: null,
+    issuePlace: null,
   },
   fields: {
     documentNumber: {
